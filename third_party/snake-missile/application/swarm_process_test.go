@@ -46,8 +46,8 @@ func TestWorkerReportsConnectionFailure(t *testing.T) {
 		if err = decoder.Decode(&status); err != nil {
 			t.Fatal(err)
 		}
-		if status.State == "connection_failed" {
-			if !strings.Contains(status.Detail, "bad handshake") {
+		if status.State == "access_denied" {
+			if !strings.Contains(status.Detail, "bad handshake") || !strings.Contains(status.Detail, "HTTP 403") {
 				t.Fatalf("failure detail lost: %+v", status)
 			}
 			return

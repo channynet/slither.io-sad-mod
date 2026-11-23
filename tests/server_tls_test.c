@@ -1,5 +1,6 @@
 #include "../app/src/network/server_address.h"
 #include "../app/src/external/mongoose.h"
+#include "../app/src/network/network_pump.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -31,10 +32,14 @@ int main(int argc,char** argv) {
   struct mg_mgr mgr; mg_mgr_init(&mgr);
   struct mg_connection* c=mg_ws_connect(&mgr,url,event,NULL,"Origin: https://slither.com\r\n");
   if(!c) { mg_mgr_free(&mgr); return 4; }
+  network_wait_state wait_state; game_network_wait_init(&wait_state);
   bool configured=server_address_host(c,host);
   uint64_t start=mg_millis(),until=0;
   while(configured && !done && mg_millis()-start<duration+12000) {
-    mg_mgr_poll(&mgr,5);
+    // Exercise the same readiness wait as capped gameplay, including TLS
+    // buffered data, queued writes, and certificate failure/close handling.
+    bool waited=game_wait_network(&wait_state,c,3);
+    mg_mgr_poll(&mgr,waited?0:5);
     if(echoes && !until) until=mg_millis()+duration;
     if(until && mg_millis()>=until) break;
   }
@@ -42,6 +47,7 @@ int main(int argc,char** argv) {
                          strstr(error,"CA") || strstr(error,"trust store");
   bool pass=reject?(!opened && certificate_error):(opened && echoes>=3 && !done && !error[0]);
   printf("%s url=%s opened=%d echoes=%d error=%s\n",pass?"PASS":"FAIL",url,opened,echoes,error);
+  game_network_wait_destroy(&wait_state);
   mg_mgr_free(&mgr);
   return pass?0:1;
 }

@@ -51,7 +51,7 @@ func summarize(states, details []string) status {
 		s.State = "active"
 		return s
 	}
-	for _, state := range []string{"handshake_rejected", "handshake_timeout", "connection_failed", "connection_closed"} {
+	for _, state := range []string{"access_denied", "rate_limited", "admission_stopped", "handshake_rejected", "handshake_timeout", "connection_failed", "connection_closed"} {
 		if counts[state] > 0 {
 			s.State = state
 			for i, value := range states {

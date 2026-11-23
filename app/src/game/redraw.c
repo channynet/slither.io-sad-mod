@@ -689,16 +689,18 @@ void redraw(tenv* env) {
         float om = 0;
         float mr = 0;
 
-        // Draw the silhouette underneath this entire snake, not rings on each
-        // segment. Reuse the visible body samples and existing instance batch.
+        // Keep the silhouette at the original body radius. Inset only the
+        // coloured fill, so enabling the outline never enlarges the snake.
+        float body_radius=gdata->data.gsc*lsz;
         if (native_prefs.snake_outline) {
-          float radius=gdata->data.gsc*lsz+2.2f;
+          float radius=body_radius;
+          body_radius-=fminf(2.2f,radius*.25f);
           for(int outline_i=bp-1;outline_i>=0;outline_i--) {
             if(gdata->data.pbu[outline_i]<1) continue;
             float x=mww2+(gdata->data.pbx[outline_i]-gdata->data.view_xx)*gdata->data.gsc;
             float y=mhh2+(gdata->data.pby[outline_i]-gdata->data.view_yy)*gdata->data.gsc;
             bp_renderer_push(usr->r->bpr,&(bp_instance){
-              {x-radius,y-radius,2*radius,0},gdata->cg_uvs[BLANK_UV],{-1,fmaxf(0,(radius-4.5f)/radius),0,a}});
+              {x-radius,y-radius,2*radius,0},gdata->cg_uvs[BLANK_UV],{-1,fmaxf(0,(body_radius-2.3f)/fmaxf(radius,.001f)),0,a}});
           }
         }
 
@@ -775,9 +777,9 @@ void redraw(tenv* env) {
                 int cg_id = o->cusk_data[(int)j % o->cusk_len];
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
-                                 &(bp_instance){{fix - (gdata->data.gsc * lsz),
-                                                 fiy - (gdata->data.gsc * lsz),
-                                                 gdata->data.gsc * 2 * lsz,
+                                 &(bp_instance){{fix - body_radius,
+                                                 fiy - body_radius,
+                                                 2 * body_radius,
                                                  gdata->data.pba[(int)j]},
                                                 gdata->cg_uvs[cg_id],
                                                 {1, 1, 1, a}});
@@ -821,9 +823,9 @@ void redraw(tenv* env) {
                 float se = gdata->worm_effect[(int)j % WORM_EFFECT_LEN];
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
-                                 &(bp_instance){{fix - (gdata->data.gsc * lsz),
-                                                 fiy - (gdata->data.gsc * lsz),
-                                                 gdata->data.gsc * 2 * lsz,
+                                 &(bp_instance){{fix - body_radius,
+                                                 fiy - body_radius,
+                                                 2 * body_radius,
                                                  gdata->data.pba[(int)j]},
                                                 gdata->cg_uvs[cg_id],
                                                 {se, se, se, a}});
@@ -895,9 +897,9 @@ void redraw(tenv* env) {
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
                     &(bp_instance){
-                        {fix - (gdata->data.gsc * lsz),
-                         fiy - (gdata->data.gsc * lsz),
-                         gdata->data.gsc * 2 * lsz, gdata->data.pba[(int)j]},
+                        {fix - body_radius,
+                         fiy - body_radius,
+                         2 * body_radius, gdata->data.pba[(int)j]},
                         gdata->cg_uvs[BLANK_UV],
                         {cg_col->r, cg_col->g, cg_col->b, a}});
               }
@@ -943,9 +945,9 @@ void redraw(tenv* env) {
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
                     &(bp_instance){
-                        {fix - (gdata->data.gsc * lsz),
-                         fiy - (gdata->data.gsc * lsz),
-                         gdata->data.gsc * 2 * lsz, gdata->data.pba[(int)j]},
+                        {fix - body_radius,
+                         fiy - body_radius,
+                         2 * body_radius, gdata->data.pba[(int)j]},
                         gdata->cg_uvs[BLANK_UV],
                         {cg_col->r, cg_col->g, cg_col->b, a}});
               }
@@ -1016,9 +1018,9 @@ void redraw(tenv* env) {
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
                     &(bp_instance){
-                        {fix - (gdata->data.gsc * lsz),
-                         fiy - (gdata->data.gsc * lsz),
-                         gdata->data.gsc * 2 * lsz, gdata->data.pba[(int)j]},
+                        {fix - body_radius,
+                         fiy - body_radius,
+                         2 * body_radius, gdata->data.pba[(int)j]},
                         gdata->cg_uvs[BLANK_UV],
                         {cg_col->r, cg_col->g, cg_col->b, a * a}});
               }
@@ -1062,9 +1064,9 @@ void redraw(tenv* env) {
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
                     &(bp_instance){
-                        {fix - (gdata->data.gsc * lsz),
-                         fiy - (gdata->data.gsc * lsz),
-                         gdata->data.gsc * 2 * lsz, gdata->data.pba[(int)j]},
+                        {fix - body_radius,
+                         fiy - body_radius,
+                         2 * body_radius, gdata->data.pba[(int)j]},
                         gdata->cg_uvs[BLANK_UV],
                         {cg_col->r, cg_col->g, cg_col->b, a}});
               }

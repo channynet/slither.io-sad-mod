@@ -17,11 +17,12 @@ import (
 )
 
 type testServer struct {
-	server      *httptest.Server
-	live        atomic.Int32
-	ids         atomic.Int32
-	angles      chan byte
-	east, south atomic.Int32
+	server       *httptest.Server
+	live         atomic.Int32
+	ids          atomic.Int32
+	angles       chan byte
+	east, south  atomic.Int32
+	anglePackets atomic.Int32
 }
 
 func newTestServer(t *testing.T, modern bool, versions ...byte) *testServer {
@@ -132,6 +133,7 @@ func newTestServer(t *testing.T, modern bool, versions ...byte) *testServer {
 					write([]byte{0, 0, 'p'})
 				}
 			} else if len(p) == 1 && p[0] <= 250 {
+				s.anglePackets.Add(1)
 				if p[0] == 0 && !east {
 					east = true
 					s.east.Add(1)

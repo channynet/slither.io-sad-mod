@@ -14,6 +14,15 @@ func TestStableStatus(t *testing.T) {
 	}
 }
 
+func TestAdmissionStopRemainsVisibleWithActiveWorms(t *testing.T) {
+	for _, state := range []string{"access_denied", "rate_limited"} {
+		s := summarize([]string{"active", "admission_stopped", state, "connection_closed"}, []string{"", "", "HTTP rejection", "old close"})
+		if s.State != state || s.Detail != "HTTP rejection" || s.Active != 1 || s.Waiting != 3 {
+			t.Fatalf("rejection hidden: %+v", s)
+		}
+	}
+}
+
 func TestFailureDetailMatchesVisibleState(t *testing.T) {
 	s := summarize([]string{"active", "connection_failed", "handshake_rejected"},
 		[]string{"stale", "dial refused", "close 1006"})

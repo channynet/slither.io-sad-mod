@@ -18,6 +18,9 @@ static unsigned session;
 static char status[640];
 static const char* modes[]={"마우스 추적","사용자 추적","직진","비","회오리"};
 static const char* reason(const char* state) {
+ if(!strcmp(state,"access_denied")) return "서버가 접근 거절 · 추가 접속 중단";
+ if(!strcmp(state,"rate_limited")) return "서버가 요청 제한 · 추가 접속 중단";
+ if(!strcmp(state,"admission_stopped")) return "추가 접속 중단 · G로 종료";
  if(!strcmp(state,"connection_failed")) return "접속 실패 · 재시도 대기";
  if(!strcmp(state,"handshake_rejected")) return "생성 전 연결 종료 · 재시도 대기";
  if(!strcmp(state,"handshake_timeout")) return "생성 응답 없음 · 재시도 대기";
@@ -74,7 +77,7 @@ void snake_swarm_tick(tenv* env) {
  }
  if(!active) return;
  double now=glfwGetTime();
- if(now-last_command>=.1 || now<last_command || last_command<0) {
+ if(now-last_command>=.05 || now<last_command || last_command<0) {
   if(!swarm_worker_control(target_x,target_y,native_prefs.swarm_mode,
     native_prefs.swarm_direction*3.141592653589793/180,native_prefs.swarm_boost)) {
    snake_swarm_stop();snprintf(status,sizeof(status),"봇 종료 · 제어 신호 전송 실패");return;
@@ -86,8 +89,9 @@ void snake_swarm_tick(tenv* env) {
   swarm_worker_stop();active=false;
   snprintf(status,sizeof(status),"봇 종료 · %s",reason(s.state));return;
  }
- snprintf(status,sizeof(status),"봇 %d/%d · 접속 중 %d · 재시도 대기 %d\n%s · %s",
-  s.active,s.total,s.connecting,s.waiting,modes[native_prefs.swarm_mode],
+ bool admission_stopped=!strcmp(s.state,"access_denied") || !strcmp(s.state,"rate_limited") || !strcmp(s.state,"admission_stopped");
+ snprintf(status,sizeof(status),"봇 %d/%d · 접속 중 %d · %s %d\n%s · %s",
+  s.active,s.total,s.connecting,admission_stopped?"접속 중단":"재시도 대기",s.waiting,modes[native_prefs.swarm_mode],
   s.active==s.total?"G로 종료":reason(s.state));
  if(s.detail[0]) {
   size_t used=strlen(status);snprintf(status+used,sizeof(status)-used,"\n%s",s.detail);

@@ -2,6 +2,7 @@
 #include "ntl.h"
 #include "../ui/skin_gradient.h"
 #include "server.h"
+#include "network_pump.h"
 #include "../game/perf_trace.h"
 #include "ntl_protocol.h"
 #include "team_membership.h"
@@ -55,9 +56,7 @@ static team_membership membership;
 static unsigned revision;
 static char status[256]="팀 연결 안 됨", auth[513], team[513], prefix[9], draft[901];
 static wchar_t credentials_path[32768];
-#ifdef _WIN32
-static HANDLE pace_timer;               // precise frame-cap naps (see pace_nap)
-#endif
+static network_wait_state network_wait;
 static team_profiles profiles;
 static tuser_data* team_key_user;          // saved key pairs (NTL "Saved keys"), protected on disk
 static char key_name[65];               // name of the pair in the boxes ("team name / key owner")
@@ -247,6 +246,7 @@ static DWORD WINAPI worker(void* unused) {
   return 0;
 }
 void ntl_init(void) {
+  game_network_wait_init(&network_wait);
   if(credential_store_path(credentials_path,32768) && credential_store_load_profiles(credentials_path,&profiles) && profiles.count) {
     const team_profile* p=&profiles.items[profiles.selected>=0 ? profiles.selected : 0];
     copy(auth,sizeof(auth),p->auth); copy(team,sizeof(team),p->team); copy(key_name,sizeof(key_name),p->name);
@@ -275,10 +275,10 @@ void ntl_init(void) {
   QueryPerformanceFrequency(&frequency);
 #ifdef _WIN32
   timeBeginPeriod(1);
-  pace_timer=CreateWaitableTimerExW(NULL,NULL,0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,TIMER_ALL_ACCESS);
 #endif
 }
 void ntl_destroy(void) {
+  game_network_wait_destroy(&network_wait);
   if(shared.stop) SetEvent(shared.stop);
   if(shared.thread) { WaitForSingleObject(shared.thread,INFINITE); CloseHandle(shared.thread); }
   if(shared.stop) CloseHandle(shared.stop);
@@ -287,7 +287,6 @@ void ntl_destroy(void) {
   SecureZeroMemory(&shared,sizeof(shared)); SecureZeroMemory(auth,sizeof(auth)); SecureZeroMemory(team,sizeof(team));
   SecureZeroMemory(&profiles,sizeof(profiles));
 #ifdef _WIN32
-  if(pace_timer) { CloseHandle(pace_timer); pace_timer=NULL; }
   timeEndPeriod(1);
 #else
   curl_global_cleanup();
@@ -1014,9 +1013,9 @@ void ntl_gameplay_settings(tenv* env) {
 static void pace_nap(double ms) {
   if(ms<=0) return;
 #ifdef _WIN32
-  if(pace_timer) {
+  if(network_wait.timer) {
     LARGE_INTEGER due; due.QuadPart=-(LONGLONG)(ms*10000.0);     // relative, 100 ns units
-    if(SetWaitableTimer(pace_timer,&due,0,NULL,NULL,FALSE) && WaitForSingleObject(pace_timer,50)==WAIT_OBJECT_0) return;
+    if(SetWaitableTimer(network_wait.timer,&due,0,NULL,NULL,FALSE) && WaitForSingleObject(network_wait.timer,50)==WAIT_OBJECT_0) return;
   }
   Sleep(ms>=1 ? (DWORD)ms : 1);
 #else
@@ -1035,7 +1034,10 @@ void ntl_pace(tenv* env) {
   // the spin used to be up to 1 ms every frame (about 6% of a CPU core at 60 FPS).
   while(remaining>PACE_SPIN_MS) {
     double nap=fmin(remaining-PACE_SPIN_MS*.8,3), before=now_ms();
-    pace_nap(nap);
+    game_data* game=&env->usr->gdata;
+    bool waiting=game->curr_screen==PLAYING && game->conn==CONNECTED &&
+                 !game->closed && game_wait_network(&network_wait,game->connection,nap);
+    if(!waiting) pace_nap(nap);
     perf_add_duration(PERF_OVERSLEEP,fmax(0,now_ms()-before-nap));   // the system woke us later than asked
     // Window events are handled once per frame by the main loop right after this wait (input is
     // read at the start of each frame anyway); polling them on every nap here cost about 0.6 ms

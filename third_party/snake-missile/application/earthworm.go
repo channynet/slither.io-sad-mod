@@ -75,6 +75,17 @@ func (earthworm *Earthworm) ConnectToServer(serverAddress string) error {
 	return earthworm.ConnectToServerContext(context.Background(), serverAddress)
 }
 
+// Preserve the HTTP status without recording server response bodies or credentials.
+type HandshakeError struct {
+	StatusCode int
+	Err        error
+}
+
+func (e *HandshakeError) Error() string {
+	return fmt.Sprintf("websocket handshake HTTP %d %s: %v", e.StatusCode, http.StatusText(e.StatusCode), e.Err)
+}
+func (e *HandshakeError) Unwrap() error { return e.Err }
+
 func (earthworm *Earthworm) ConnectToServerContext(ctx context.Context, serverAddress string) error {
 	address := serverAddress
 	if !strings.HasPrefix(address, "ws://") && !strings.HasPrefix(address, "wss://") {
@@ -89,6 +100,12 @@ func (earthworm *Earthworm) ConnectToServerContext(ctx context.Context, serverAd
 		"Cache-Control":            {"no-cache"},
 	})
 	if err != nil {
+		if response != nil {
+			if response.Body != nil {
+				_ = response.Body.Close()
+			}
+			return &HandshakeError{StatusCode: response.StatusCode, Err: err}
+		}
 		return err
 	}
 	if response == nil || response.StatusCode != http.StatusSwitchingProtocols {
@@ -145,19 +162,24 @@ func (earthworm *Earthworm) ManageConnection(listenerFunctions map[int]ListenerF
 }
 
 func (earthworm *Earthworm) UpdateState() {
+	earthworm.updateState(time.Now(), 100*time.Millisecond)
+}
+
+// Native callers already pace updates with one timer; do not add another gate.
+func (earthworm *Earthworm) updateState(now time.Time, angleInterval time.Duration) {
 	if !earthworm.IsInitialized || !earthworm.IsConnected || earthworm.IsDead {
 		return
 	}
 
-	if fastime.Now().Sub(earthworm.LastAngleUpdated) > 100*time.Millisecond && earthworm.PreviousAngle != earthworm.CurrentAngle {
+	if now.Sub(earthworm.LastAngleUpdated) >= angleInterval && earthworm.PreviousAngle != earthworm.CurrentAngle {
 		earthworm.SendPacket([]byte{byte(math.Floor(earthworm.CurrentAngle))})
 		earthworm.PreviousAngle = earthworm.CurrentAngle
-		earthworm.LastAngleUpdated = fastime.Now()
+		earthworm.LastAngleUpdated = now
 	}
 
-	if fastime.Now().Sub(earthworm.LastPingSent) > 250*time.Millisecond && earthworm.NeedsPing {
+	if now.Sub(earthworm.LastPingSent) >= 250*time.Millisecond && earthworm.NeedsPing {
 		earthworm.SendPacket([]byte{251})
-		earthworm.LastPingSent = fastime.Now()
+		earthworm.LastPingSent = now
 		earthworm.NeedsPing = false
 	}
 }

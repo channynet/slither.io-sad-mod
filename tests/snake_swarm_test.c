@@ -55,6 +55,13 @@ int main(void){
   key=false;mouse_x=400;mouse_y=500;now+=.2;snake_swarm_tick(&env);
   assert(worker.running&&target_x==1000&&target_y==1100&&targets>0);
   assert(!usr.gdata.data.md&&!usr.gdata.data.wmd);
+  // Commands refresh at 50 ms, and rejection must not stop surviving bots.
+  int before_targets=targets;
+  now+=.025;snake_swarm_tick(&env);assert(targets==before_targets);
+  now+=.026;snake_swarm_tick(&env);assert(targets==before_targets+1);
+  strcpy(worker.state,"access_denied");worker.active=1;worker.total=100;
+  now+=.06;snake_swarm_tick(&env);assert(worker.running&&stops==0);
+  strcpy(worker.state,"active");
   // Opening UI or changing focus keeps the last mouse target and the worker alive.
   native_settings_open=true;mouse_x=700;now+=.2;snake_swarm_tick(&env);
   assert(worker.running&&target_x==1000&&target_y==1100);
