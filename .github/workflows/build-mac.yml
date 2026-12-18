@@ -82,6 +82,9 @@ jobs:
           codesign --verify --deep --strict dist/SlitherNative.app
           otool -L dist/SlitherNative.app/Contents/MacOS/SlitherNative
       - name: Test windowed and fullscreen startup
+        env:
+          # Intel CI uses Apple Paravirtual GPU, whose Metal argument encoder aborts.
+          MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS: "0"
         run: python3 tools/test_mac_startup.py
       - name: Include corresponding source
         run: git archive --format=zip --output=dist/SlitherNative-source.zip HEAD
