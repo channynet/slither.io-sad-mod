@@ -15,5 +15,6 @@ run([BIN/'x86_64-w64-mingw32-clang++.exe','-static','-Wl,--gc-sections',*objects
 print(run([exe]))
 exe=BUILD/'food_appearance_test.exe'
 run([BIN/'x86_64-w64-mingw32-clang.exe','-std=gnu11','-O1','-static',*flags,
-     ROOT/'tests/food_appearance_test.c',ROOT/'app/src/rendering/fd_renderer.c',BUILD/'libvulkan-1.a','-o',exe])
+     '-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
+     ROOT/'tests/food_appearance_test.c',ROOT/'app/src/rendering/fd_renderer.c','-o',exe])
 print(run([exe]))

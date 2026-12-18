@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='preferences-test-', dir=BUILD) as sandb
     print(result.stdout)
 
 for name, sources, extra in [
-    ('food_appearance', ['app/src/rendering/fd_renderer.c'], [*flags,BUILD/'libvulkan-1.a']),
+    ('food_appearance', ['app/src/rendering/fd_renderer.c'], [*flags,'-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
     ('battle_border', [], []),
     ('replay_pose', [], []),
     ('menu_background', ['thermite/src/external/stb/stb_image.c','thermite/src/external/stb/stb_image_write.c'], [*flags,'-DCIMGUI_NO_EXPORT','-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
