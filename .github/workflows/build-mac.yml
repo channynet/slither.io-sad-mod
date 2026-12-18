@@ -99,6 +99,11 @@ jobs:
               subprocess.run(['gh','release','download','v2.6-ntl0.121','--repo','channynet/slither.io-sad-mod','--pattern','*macOS-Universal.zip','--dir',str(control)],check=True)
               archive=next(control.glob('*.zip'))
               subprocess.run(['ditto','-x','-k',str(archive),str(control/'dist')],check=True)
+              target=control/'dist/SlitherNative.app'
+              if not target.exists():
+                  apps=list((control/'dist').glob('*/SlitherNative.app'))
+                  assert len(apps)==1,apps
+                  apps[0].rename(target)
               shutil.copy2('tools/test_mac_startup.py',control/'tools/test_mac_startup.py')
               baseline=subprocess.run(['python3','tools/test_mac_startup.py'],cwd=control,capture_output=True,text=True)
               pathlib.Path('build/startup-baseline.log').write_text(baseline.stdout+baseline.stderr)
