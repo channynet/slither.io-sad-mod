@@ -24,7 +24,7 @@ jobs:
           assert win['head_sha']=='92f50d9b6f547d5aa84440c5e108c5df8aabdc26'
           jobs=api('actions/runs/50327513350/jobs')['jobs']
           assert any(j['name']=='windows' and j['conclusion']=='success' for j in jobs)
-          mac=api('actions/runs/50337563637')
+          mac=api('actions/runs/50337958082')
           assert mac['conclusion']=='success'
           assert mac['head_branch']=='ci/rainbow-0123-mac-intel'
           print('Both platform checks passed; exact source will be checked before publication.')
@@ -39,7 +39,7 @@ jobs:
         with:
           name: SlitherNative-macOS
           path: release
-          run-id: 50337563637
+          run-id: 50337958082
           github-token: ${{ github.token }}
       - name: Verify source and package versions
         run: |
