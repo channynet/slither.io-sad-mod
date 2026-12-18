@@ -77,8 +77,9 @@ void screenshot_frame(tenv* env) {
       && !ctx->capture_ready && ctx->can_capture && glfwGetTime() >= next_capture) {
     next_capture = glfwGetTime() + every / 1000.0;
     ctx->capture_request = true; series_shot = true;
-    FILETIME ft; GetSystemTimeAsFileTime(&ft);     // wall clock when this frame is asked for
-    series_ms = ((((unsigned long long)ft.dwHighDateTime) << 32 | ft.dwLowDateTime) - 116444736000000000ULL) / 10000;
+    struct timespec wall = {0};
+    if (!timespec_get(&wall, TIME_UTC)) wall.tv_sec = time(NULL);
+    series_ms = (unsigned long long)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
   }
   LONG result = InterlockedExchange(&done, 0);
   if (result == 2)            // saved: no notice (only a failure is shown) toast_show("스크린샷을 저장하지 못했습니다 (screenshots 폴더를 확인해 주세요)", 1, .45f, .4f, 4);

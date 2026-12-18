@@ -4,6 +4,7 @@
 #include "server_browser.h"
 #include "menu_animation.h"
 #include "../game/record_favorite.h"
+#include "../platform/compat.h"
 
 #include "../network/server.h"
 #include "../network/callback.h"

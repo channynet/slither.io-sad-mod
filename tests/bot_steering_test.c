@@ -15,6 +15,12 @@ static bool g_held,target_captured;
 static int steering,boost,stop_boost,last_angle;
 static double mouse_x=500,mouse_y=500;
 double glfwGetTime(void) { return 1; }
+double game_time(void) { return glfwGetTime(); }
+/* This input test uses a live game without recording or replay UI. */
+bool replay_bar_captured(void) { return false; }
+int tmouse_button_pressed(tmouse* mouse,int button) { (void)mouse;(void)button;return false; }
+void game_record_eye(const snake* o) { (void)o; }
+void threat_zoom_manual(tenv* env) { (void)env; }
 int glfwGetWindowAttrib(GLFWwindow* w,int a) { (void)w;(void)a;return focused; }
 void glfwGetCursorPos(GLFWwindow* w,double* x,double* y) { (void)w;*x=mouse_x;*y=mouse_y; }
 ImGuiIO* igGetIO_Nil(void) { return &io; }

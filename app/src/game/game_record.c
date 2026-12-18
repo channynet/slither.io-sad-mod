@@ -61,9 +61,9 @@ void game_record_begin(game_data* g, const char* address) {
   int n = (int)strlen(address);
   if (n > 255) n = 255;
   u16(n); put(address, n);
-  FILETIME ft;                                       // to the millisecond, so screen captures can be matched up
-  GetSystemTimeAsFileTime(&ft);
-  double unix_time = ((((unsigned long long)ft.dwHighDateTime) << 32 | ft.dwLowDateTime) - 116444736000000000ULL) / 1e7;
+  struct timespec wall = {0};
+  if (!timespec_get(&wall, TIME_UTC)) wall.tv_sec = time(NULL);
+  double unix_time = (double)wall.tv_sec + wall.tv_nsec / 1e9;
   put(&unix_time, 8);
   head(REC_SETUP);
   u8(g->data.protocol_version);

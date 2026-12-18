@@ -19,6 +19,8 @@ static void posix_path(const char* in, char* out, size_t cap) {
   out[i] = 0;
 }
 
+DWORD GetCurrentProcessId(void) { return (DWORD)getpid(); }
+
 ULONGLONG GetTickCount64(void) {
   struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
   return (ULONGLONG)t.tv_sec * 1000u + (ULONGLONG)(t.tv_nsec / 1000000);

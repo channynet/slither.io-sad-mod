@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static double now;
 double perf_now(void) { return now; }
@@ -32,6 +33,16 @@ int main(void) {
   FILE* f = fopen(path, "rb"); assert(f);
   char contents[200] = {0}; fread(contents, 1, sizeof(contents)-1, f); fclose(f);
   assert(!strcmp(contents, "\nK 1.100000000 *\n\nK 3.200000000 *\n"));
+  snprintf(path, sizeof(path), "recordings/%s", record_favorite_last());
+  f = fopen(path, "rb"); assert(f);
+  uint16_t address_size;
+  double recorded_time;
+  assert(!fseek(f, 8, SEEK_SET));
+  assert(fread(&address_size, sizeof(address_size), 1, f) == 1);
+  assert(!fseek(f, address_size, SEEK_CUR));
+  assert(fread(&recorded_time, sizeof(recorded_time), 1, f) == 1);
+  fclose(f);
+  assert(recorded_time >= (double)time(NULL) - 10 && recorded_time < (double)time(NULL) + 2);
   CreateDirectoryA("next-game", NULL);
   assert(SetCurrentDirectoryA("next-game"));
   game_record_begin(&game, "1.2.3.4:444");

@@ -56,6 +56,7 @@ typedef DWORD (*LPTHREAD_START_ROUTINE)(void*);
 #endif
 
 ULONGLONG GetTickCount64(void);
+DWORD GetCurrentProcessId(void);
 BOOL QueryPerformanceCounter(LARGE_INTEGER* out);
 BOOL QueryPerformanceFrequency(LARGE_INTEGER* out);
 void Sleep(DWORD ms);
