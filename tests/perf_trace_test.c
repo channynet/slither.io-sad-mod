@@ -57,7 +57,10 @@ int main(void) {
   assert(column(row,54)==1 && column(row,55)==2 && column(row,56)==25.5);
   assert(column(row,57)==1.5 && column(row,58)==3);   // GPU scene time: 3 ms over two frames, all in the slower one
   assert(column(row,59)==1 && column(row,60)==150);   // one frame without focus, 150 ms minimized
-  assert(strlen(strrchr(row,','))>=9 && strrchr(row,',')[3]==':');
+  assert(strstr(header,"clock,sys_cpu_pct,own_cpu_pct,top_cpu_program,top_cpu_pct,sys_gpu_pct,top_gpu_program,top_gpu_pct,load_sample_ms"));
+  const char* clock_column=row;
+  for(int i=0;i<68;i++) { clock_column=strchr(clock_column,','); assert(clock_column); clock_column++; }
+  assert(strlen(clock_column)>=9 && clock_column[2]==':' && clock_column[5]==':' && clock_column[8]==',');
   f=fopen("performance.csv","rb"); assert(f);
   assert(fgets(header,sizeof(header),f)); assert(fgets(row,sizeof(row),f));
   assert(fgets(row,sizeof(row),f)); fclose(f);

@@ -3,6 +3,10 @@
 #include <assert.h>
 native_preferences native_prefs;
 static int pressed=-1, saves, connects, waits;
+static bool recording;
+static int closed_here;
+bool game_record_active(void) { return recording; }
+void server_note_closed_here(void) { closed_here++; }
 // UI is exercised in the live client; these tests drive the actual state transitions.
 void igPushFont(ImFont* f,float size) {}
 void igPopFont(void) {}
@@ -55,6 +59,15 @@ int main(void) {
   death_review.last_frame=0; assert(death_review_begin(&env));
   death_review.action=2; death_review_finish(&env);
   assert(g->curr_screen==TITLE_SCREEN && g->conn==DISCONNECTED && connects==1 && waits==2);
+
+  recording=true; connection.is_closing=false; g->connection=&connection;
+  death_review.last_frame=0;
+  assert(death_review_begin(&env) && !connection.is_closing);
+  death_review.action=2; death_review_finish(&env);
+  assert(connection.is_closing && closed_here==1 && death_review.frozen);
+  g->connection=NULL; death_review_finish(&env);
+  assert(!death_review.frozen && g->curr_screen==TITLE_SCREEN);
+  recording=false;
 
   g->curr_screen=PLAYING; g->conn=CONNECTED; g->data.follow_view=true;
   ctx.size[0]=1000; ctx.size[1]=800; g->data.gsc=1; g->data.snake_id=1;

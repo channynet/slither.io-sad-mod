@@ -15,6 +15,8 @@ int glfwInit(void) { assert(0); return 0; }
 void glfwTerminate(void) { assert(0); }
 void glfwWindowHint(int a, int b) { assert(0); }
 GLFWmonitor* glfwGetPrimaryMonitor(void) { assert(0); return NULL; }
+GLFWmonitor** glfwGetMonitors(int* count) { assert(0); return NULL; }
+int glfwGetWindowAttrib(GLFWwindow* w,int attribute) { assert(0); return 0; }
 const GLFWvidmode* glfwGetVideoMode(GLFWmonitor* m) { assert(0); return NULL; }
 GLFWwindow* glfwCreateWindow(int a,int b,const char* c,GLFWmonitor* d,GLFWwindow* e) { assert(0); return NULL; }
 void glfwSetWindowUserPointer(GLFWwindow* w,void* p) { assert(0); }

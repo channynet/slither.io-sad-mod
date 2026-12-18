@@ -76,7 +76,7 @@ for name, sources, extra in [
     ('link_probe_policy', [], ['-lws2_32','-liphlpapi','-lwlanapi']),
     ('present_policy', [], ['-I',str(ROOT / '.tools/Vulkan-Headers/include')]),
     ('frame_acquire', ['thermite/src/graphics/tframe_acquire.c'], [*flags,'-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
-    ('perf_trace', ['app/src/game/perf_trace.c'], []),
+    ('perf_trace', ['app/src/game/perf_trace.c'], ['-lpdh']),
     ('minimap_update', [], ['-O2']),
     ('team_membership', [], []),
     ('name_layout', [], []),
