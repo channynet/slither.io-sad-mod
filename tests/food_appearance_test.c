@@ -9,6 +9,12 @@ native_preferences native_prefs;
 VkShaderModule tcontext_create_shader(tcontext* c,const char* f) { abort(); }
 tdbuffer* tdbuffer_create(tcontext* c,const void* d,VkDeviceSize s,VkBufferUsageFlags u) { abort(); }
 void tdbuffer_destroy(tcontext* c,tdbuffer* b) { abort(); }
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache c,uint32_t n,const VkGraphicsPipelineCreateInfo* i,const VkAllocationCallbacks* a,VkPipeline* p) { abort(); }
+VKAPI_ATTR void VKAPI_CALL vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks* a) { abort(); }
+VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer c,VkPipelineBindPoint b,VkPipeline p) { abort(); }
+VKAPI_ATTR void VKAPI_CALL vkCmdBindVertexBuffers(VkCommandBuffer c,uint32_t f,uint32_t n,const VkBuffer* b,const VkDeviceSize* o) { abort(); }
+VKAPI_ATTR void VKAPI_CALL vkCmdDraw(VkCommandBuffer c,uint32_t v,uint32_t i,uint32_t f,uint32_t s) { abort(); }
+VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice d,VkPipeline p,const VkAllocationCallbacks* a) { abort(); }
 int main(void) {
   fd_instance regular[2],moving[2];
   fd_renderer r={.instances=regular,.p_instances=moving,.max_instances=2,.max_p_instances=2};
