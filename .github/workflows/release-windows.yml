@@ -63,5 +63,9 @@ jobs:
       - name: Publish complete release
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_REF_NAME: v2.6-ntl0.123
-        run: python3 tools/publish_release.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from tools.publish_release import publish
+          publish(Path.cwd(), 'v2.6-ntl0.123')
+          PY
