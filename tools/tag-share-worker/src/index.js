@@ -40,7 +40,7 @@ function cleanAppearance(a) {
   if (typeof a.fire === "number" && Number.isFinite(a.fire) && a.fire > 0)
     out.fire = num(a.fire, .2, 1.5, .8);
   const s = a.special;
-  if (Array.isArray(s) && s.length === 2 && Number.isInteger(s[0]) && s[0] >= 2 && s[0] <= 6 &&
+  if (Array.isArray(s) && s.length === 2 && Number.isInteger(s[0]) && s[0] >= 2 && s[0] <= 7 &&
       typeof s[1] === "number" && Number.isFinite(s[1]) && s[1] > 0)
     out.special = [s[0], num(s[1], .2, 1.5, 1)];
   const c = a.cosmetic;

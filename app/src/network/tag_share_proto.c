@@ -52,7 +52,7 @@ int tag_share_parse(const char* json, size_t length, share_entry* out, int cap) 
     int k=0; while(k<n && out[k].sid!=(int)sid) k++;
     share_entry e=k<n?out[k]:(share_entry){.sid=(int)sid};
     if(mg_json_get_num(item,"$[1].fire",&v) && v>0) e.fire_strength=within(v,.2f,1.5f,0);
-    if(mg_json_get_num(item,"$[1].special[0]",&v) && isfinite(v) && floor(v)==v && v>=2 && v<=6) {
+    if(mg_json_get_num(item,"$[1].special[0]",&v) && isfinite(v) && floor(v)==v && v>=2 && v<=7) {
       int kind=(int)v;
       if(mg_json_get_num(item,"$[1].special[1]",&v) && isfinite(v) && v>0) {
         e.special_skin=kind;e.special_strength=within(v,.2f,1.5f,1);

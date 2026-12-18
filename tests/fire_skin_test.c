@@ -48,7 +48,7 @@ int main(void) {
   assert(special_skin_selected(false,SPECIAL_FIRE)==SPECIAL_FIRE);
   assert(special_skin_selected(false,SPECIAL_RAINBOW)==SPECIAL_RAINBOW);
   assert(special_skin_shared_kind(SPECIAL_FIRE)==SPECIAL_FIRE);
-  assert(special_skin_shared_kind(SPECIAL_RAINBOW)==SPECIAL_NONE);
+  assert(special_skin_shared_kind(SPECIAL_RAINBOW)==SPECIAL_RAINBOW);
   // The seven stops travel tailwards, remain continuous at the wrap, and add no glow pass.
   for(int i=0;i<70;i++) {
     float first[3],later[3];

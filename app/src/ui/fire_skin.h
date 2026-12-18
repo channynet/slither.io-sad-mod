@@ -31,7 +31,7 @@ int fire_skin_effects(bst_renderer* under, bst_renderer* over, const fire_body* 
 // Keep retired IDs reserved so old recordings never select a different effect.
 enum { SPECIAL_NONE, SPECIAL_FIRE, SPECIAL_ICE, SPECIAL_LIGHTNING, SPECIAL_AURORA, SPECIAL_STARS, SPECIAL_WATER, SPECIAL_RAINBOW, SPECIAL_CENTIPEDE, SPECIAL_PYTHON, SPECIAL_COUNT };
 static inline int special_skin_shared_kind(int kind) {
-  return kind == SPECIAL_FIRE ? SPECIAL_FIRE : SPECIAL_NONE;
+  return kind == SPECIAL_FIRE || kind == SPECIAL_RAINBOW ? kind : SPECIAL_NONE;
 }
 // The legacy fire flag remains readable by older installations.
 static inline int special_skin_selected(bool fire, int kind) {
