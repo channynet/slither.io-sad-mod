@@ -54,7 +54,7 @@ def main():
     sources = [ROOT / f'glfw/src/{name}.c' for name in glfw]
     for folder in ['thermite/src', 'app/src']:
         sources += list((ROOT / folder).rglob('*.c')) + list((ROOT / folder).rglob('*.cpp'))
-    common = ['-O2', '-g0', '-D_GLFW_WIN32', '-D_WIN32_WINNT=0x0A00', '-DGLFW_INCLUDE_NONE', '-DGLFW_INCLUDE_VULKAN', '-DCGLM_FORCE_DEPTH_ZERO_TO_ONE', '-DCIMGUI_NO_EXPORT', '-DAPP_VERSION="2.6-ntl0.119"', '-DSETTINGS_VERSION="1.3"']
+    common = ['-O2', '-g0', '-D_GLFW_WIN32', '-D_WIN32_WINNT=0x0A00', '-DGLFW_INCLUDE_NONE', '-DGLFW_INCLUDE_VULKAN', '-DCGLM_FORCE_DEPTH_ZERO_TO_ONE', '-DCIMGUI_NO_EXPORT', '-DAPP_VERSION="2.6-ntl0.120"', '-DSETTINGS_VERSION="1.3"']
     # Keep local filesystem paths out of distributed assertion/source strings.
     common += [f'-ffile-prefix-map={ROOT}=.', f'-ffile-prefix-map={ROOT.as_posix()}=.']
     for path in ['glfw/include', 'thermite/include', 'thermite/src', '.tools/Vulkan-Headers/include']:
@@ -76,7 +76,7 @@ def main():
     run([BIN / 'x86_64-w64-mingw32-windres.exe', '-I', ROOT / 'tools/app-icon',
          ROOT / 'tools/app-icon/SlitherNative.rc', '-O', 'coff', '-o', icon])
     objects.append(icon)
-    args = [*objects, imports, '-static', '-mwindows', '-lwinhttp', '-lbcrypt', '-lcrypt32', '-lcomdlg32', '-lgdi32', '-limm32', '-lws2_32', '-lwinmm', '-ldwmapi', '-liphlpapi', '-lwlanapi', '-lole32', '-lwindowscodecs', '-luuid', '-o', DIST / options.exe_name]
+    args = [*objects, imports, '-static', '-mwindows', '-lwinhttp', '-lbcrypt', '-lcrypt32', '-lcomdlg32', '-lgdi32', '-limm32', '-lws2_32', '-lwinmm', '-ldwmapi', '-liphlpapi', '-lwlanapi', '-lpdh', '-lole32', '-lwindowscodecs', '-luuid', '-o', DIST / options.exe_name]
     response = BUILD / 'link.rsp'
     response.write_text('\n'.join('"' + str(arg).replace('\\','/') + '"' for arg in args), encoding='utf-8')
     run([BIN / 'x86_64-w64-mingw32-clang++.exe', '@' + str(response)])

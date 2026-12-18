@@ -1,5 +1,7 @@
+#include "tooltips.h"
 #include "server_browser.h"
 #include "../network/server_catalog.h"
+#include "../network/server_labels.h"
 #include "../network/server_status.h"
 #include "../network/server.h"
 #include <stdio.h>
@@ -7,40 +9,42 @@
 #include <time.h>
 
 static const char* region_name(const char* code) {
-  if(!strcmp(code,"AS")) return "아시아";
-  if(!strcmp(code,"EU")) return "유럽";
-  if(!strcmp(code,"NA")) return "북미";
-  if(!strcmp(code,"SA")) return "남미";
-  if(!strcmp(code,"OC")) return "오세아니아";
-  if(!strcmp(code,"AF")) return "아프리카";
-  return "지역 미확인";
+  if(!strcmp(code,"AS")) return "Asia";
+  if(!strcmp(code,"EU")) return "Europe";
+  if(!strcmp(code,"NA")) return "North America";
+  if(!strcmp(code,"SA")) return "South America";
+  if(!strcmp(code,"OC")) return "Oceania";
+  if(!strcmp(code,"AF")) return "Africa";
+  return "Unknown region";
 }
 static const char* country_name(const char* code) {
   static const struct { const char* code; const char* name; } names[]={
-    {"JP","일본"},{"KR","한국"},{"SG","싱가포르"},{"HK","홍콩"},{"CN","중국"},
-    {"TW","대만"},{"IN","인도"},{"AU","호주"},{"NZ","뉴질랜드"},{"US","미국"},
-    {"CA","캐나다"},{"BR","브라질"},{"AR","아르헨티나"},{"CL","칠레"},
-    {"GB","영국"},{"DE","독일"},{"FR","프랑스"},{"NL","네덜란드"},{"PL","폴란드"},
-    {"IT","이탈리아"},{"ES","스페인"},{"SE","스웨덴"},{"RU","러시아"},{"ZA","남아프리카공화국"}
+    {"JP","Japan"},{"KR","South Korea"},{"SG","Singapore"},{"HK","Hong Kong"},{"CN","China"},
+    {"TW","Taiwan"},{"IN","India"},{"AU","Australia"},{"NZ","New Zealand"},{"US","United States"},
+    {"CA","Canada"},{"BR","Brazil"},{"AR","Argentina"},{"CL","Chile"},
+    {"GB","United Kingdom"},{"DE","Germany"},{"FR","France"},{"NL","Netherlands"},{"PL","Poland"},
+    {"IT","Italy"},{"ES","Spain"},{"SE","Sweden"},{"RU","Russia"},{"ZA","South Africa"}
   };
   for(size_t i=0;i<sizeof(names)/sizeof(*names);i++) if(!strcmp(code,names[i].code)) return names[i].name;
-  return *code?code:"국가 미확인";
+  return *code?code:"Unknown country";
 }
 static void age_text(int64_t stamp,char* out,size_t cap) {
-  if(stamp<=0) { snprintf(out,cap,"갱신 시각 미확인"); return; }
+  if(stamp<=0) { snprintf(out,cap,"Update time unknown"); return; }
   int64_t age=(int64_t)time(NULL)-stamp;
-  if(age<0) { snprintf(out,cap,"갱신 시각 확인 필요"); return; }
-  if(age<60) snprintf(out,cap,"%lld초 전",(long long)age);
-  else if(age<3600) snprintf(out,cap,"%lld분 전%s",(long long)(age/60),age>300?" · 오래된 정보":"");
-  else snprintf(out,cap,"%lld시간 전 · 오래된 정보",(long long)(age/3600));
+  if(age<0) { snprintf(out,cap,"Update time needs verification"); return; }
+  if(age<60) snprintf(out,cap,"%lld seconds ago",(long long)age);
+  else if(age<3600) snprintf(out,cap,"%lld minutes ago%s",(long long)(age/60),age>300?" · Stale information":"");
+  else snprintf(out,cap,"%lld hours ago · Stale information",(long long)(age/3600));
 }
 void ui_server_browser(tenv* env,float width) {
   static server_catalog catalog;
   static char selected[MAX_IPV4_LEN+1],search[80];
   static int sort=0;
-  if(igButton("실시간 서버 선택",(ImVec2){width,0})) {
+  static int region=0;
+  static const char* filters[]={"ALL","JP","KR","SG","AS","EU","NA","SA","OC","AF"};
+  if(igButton("Live servers",(ImVec2){width,0})) {
     snprintf(selected,sizeof(selected),"%s",env->usr->usrs.ipv4);
-    igOpenPopup_Str("실시간 서버 선택##browser",0);
+    igOpenPopup_Str("Live servers##browser",0);
   }
   ImVec2 size={fminf(1050,env->ctx->size[0]-32),fminf(780,env->ctx->size[1]-32)};
   igSetNextWindowSize(size,ImGuiCond_Appearing);
@@ -48,26 +52,36 @@ void ui_server_browser(tenv* env,float width) {
       (ImVec2){env->ctx->size[0]-32,env->ctx->size[1]-32},NULL,NULL);
   igSetNextWindowPos((ImVec2){env->ctx->size[0]/2.0f,env->ctx->size[1]/2.0f},ImGuiCond_Appearing,(ImVec2){.5f,.5f});
   bool open=true;
-  if(!igBeginPopupModal("실시간 서버 선택##browser",&open,ImGuiWindowFlags_NoSavedSettings)) return;
+  if(!igBeginPopupModal("Live servers##browser",&open,ImGuiWindowFlags_NoSavedSettings)) return;
   server_catalog_request(); server_catalog_copy(&catalog);
-  igTextWrapped("목록을 연 동안 30초마다 갱신합니다. 접속 수에는 봇이 포함될 수 있습니다.");
+  igTextWrapped("Check visible servers one at a time. Refresh each server after 60 seconds. Counts include bots and the temporary checking snake.");
   if(catalog.failed) {
-    if(catalog.http_status) igTextColored((ImVec4){1,.65f,.3f,1},"목록 수신 실패 (HTTP %d). 잠시 후 자동으로 재시도합니다.",catalog.http_status);
-    else igTextColored((ImVec4){1,.65f,.3f,1},"목록 서버에 연결하지 못했습니다. 잠시 후 자동으로 재시도합니다.");
-    if(catalog.received_at) igTextDisabled("이전에 받은 목록을 표시합니다. 서버별 갱신 시각을 확인하세요.");
-  } else if(catalog.pending) igTextDisabled("서버 목록을 받는 중입니다.");
-  else { char age[80]; age_text(catalog.received_at,age,sizeof(age)); igTextDisabled("%d개 서버 · 목록 수신 %s",catalog.count,age); }
+    if(catalog.http_status) igTextColored((ImVec4){1,.65f,.3f,1},"Live list unavailable (HTTP %d). Select a server from the saved list.",catalog.http_status);
+    else igTextColored((ImVec4){1,.65f,.3f,1},"Could not connect to the live list provider. Select a server from the saved list.");
+  } else if(catalog.pending) igTextDisabled("Loading server list.");
+  else { char age[80]; age_text(catalog.received_at,age,sizeof(age)); igTextDisabled("%d servers · List received %s",catalog.count,age); }
+  if(catalog.saved) igTextWrapped("Showing saved, recent and reference addresses. Player counts are queried directly with timestamps. Leaderboard information is cached.");
+  igSetNextItemWidth(200);
+  igCombo_Str("Region##server_region",&region,"ALL · All\0JP · Japan\0KR · South Korea\0SG · Singapore\0AS · Asia\0EU · Europe\0NA · North America\0SA · South America\0OC · Oceania\0AF · Africa\0",-1);
   ImVec2 content; igGetContentRegionAvail(&content);
   float sort_width=fminf(240,content.x*.34f);
   igSetNextItemWidth(fmaxf(120,content.x-sort_width-igGetStyle()->ItemSpacing.x));
-  igInputTextWithHint("##server_search","주소 / 국가 코드 / 도시 검색",search,sizeof(search),0,NULL,NULL);
+  igInputTextWithHint("##server_search","Search address / country code / city",search,sizeof(search),0,NULL,NULL);
   igSameLine(0,-1); igSetNextItemWidth(sort_width);
-  igCombo_Str("##server_sort",&sort,"접속 수 많은 순\0핑 낮은 순\0국가 순\0",-1);
+  igCombo_Str("##server_sort",&sort,"Most players\0Lowest ping\0Country\0",-1);
   int order[SERVER_CATALOG_LIMIT],n=0;
   server_status statuses[SERVER_CATALOG_LIMIT];
+  int populations[SERVER_CATALOG_LIMIT];
+  int64_t population_times[SERVER_CATALOG_LIMIT];
+  bool game_counts[SERVER_CATALOG_LIMIT];
   for(int i=0;i<catalog.count;i++) {
     server_catalog_entry* row=&catalog.entries[i];
+    if(!server_catalog_matches(row,filters[region])) continue;
     server_status_get(row->address,&statuses[i]);
+    game_counts[i]=statuses[i].players>=0 &&
+      (row->players<0 || statuses[i].players_at>row->updated_at);
+    populations[i]=game_counts[i]?statuses[i].players:row->players;
+    population_times[i]=game_counts[i]?statuses[i].players_at:row->updated_at;
     if(*search && !strstr(row->address,search) && !strstr(row->country,search) &&
        !strstr(row->location,search) && !strstr(country_name(row->country),search)) continue;
     order[n++]=i;
@@ -76,7 +90,7 @@ void ui_server_browser(tenv* env,float width) {
     int k=order[i],j=i-1;
     while(j>=0) {
       int a=order[j]; bool before=false;
-      if(sort==0) before=catalog.entries[k].players>catalog.entries[a].players;
+      if(sort==0) before=populations[k]>populations[a];
       if(sort==1) {
         int ap=statuses[a].failed || statuses[a].ping_ms<0?1000000:statuses[a].ping_ms;
         int kp=statuses[k].failed || statuses[k].ping_ms<0?1000000:statuses[k].ping_ms;
@@ -88,38 +102,53 @@ void ui_server_browser(tenv* env,float width) {
     }
     order[j+1]=k;
   }
+  if(!n) igTextWrapped("No servers match. Select ALL and clear the search field.");
   ImVec2 avail; igGetContentRegionAvail(&avail);
   bool compact=avail.y<480;
   bool tabs_open=compact && igBeginTabBar("##server_views",0);
-  bool show_list=!compact || (tabs_open && igBeginTabItem("서버 목록",NULL,0));
+  bool show_list=!compact || (tabs_open && igBeginTabItem("Server list",NULL,0));
   if(show_list) {
   igGetContentRegionAvail(&avail);
   float list_height=fmaxf(100,(avail.y-igGetFrameHeightWithSpacing()*5)*.48f);
   if(compact) list_height=fmaxf(100,avail.y-igGetFrameHeightWithSpacing()*2);
   igBeginChild_Str("##server_list_panel",(ImVec2){0,list_height},ImGuiChildFlags_Borders,ImGuiWindowFlags_NoScrollbar);
   if(igBeginTable("##server_table",5,ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY|ImGuiTableFlags_Resizable,(ImVec2){0,0},0)) {
-    igTableSetupColumn("국가 · 지역",ImGuiTableColumnFlags_WidthStretch,1.4f,0);
-    igTableSetupColumn("서버 주소",ImGuiTableColumnFlags_WidthStretch,1.6f,0);
-    igTableSetupColumn("접속 수",ImGuiTableColumnFlags_WidthFixed,75,0);
-    igTableSetupColumn("핑",ImGuiTableColumnFlags_WidthFixed,90,0);
-    igTableSetupColumn("정보 갱신",ImGuiTableColumnFlags_WidthStretch,1.2f,0);
+    igTableSetupColumn("Country / region",ImGuiTableColumnFlags_WidthStretch,1.4f,0);
+    igTableSetupColumn("Server address",ImGuiTableColumnFlags_WidthStretch,1.6f,0);
+    igTableSetupColumn("Players",ImGuiTableColumnFlags_WidthFixed,75,0);
+    igTableSetupColumn("Ping",ImGuiTableColumnFlags_WidthFixed,90,0);
+    igTableSetupColumn("Last update",ImGuiTableColumnFlags_WidthStretch,1.2f,0);
     igTableSetupScrollFreeze(0,1); igTableHeadersRow();
     for(int k=0;k<n;k++) {
       int i=order[k]; server_catalog_entry* row=&catalog.entries[i]; server_status* status=&statuses[i];
       igPushID_Str(row->address); igTableNextRow(0,0); igTableSetColumnIndex(0);
       char label[180]; snprintf(label,sizeof(label),"%s · %s###pick",country_name(row->country),region_name(row->region));
       if(igSelectable_Bool(label,!strcmp(selected,row->address),ImGuiSelectableFlags_SpanAllColumns,(ImVec2){0})) strcpy(selected,row->address);
-      if(igIsItemVisible()) server_status_request(row->address);
-      if(igIsItemHovered(0)) igSetTooltip("%s\n%s",row->location[0]?row->location:"도시 미확인",row->address);
-      igTableSetColumnIndex(1); igTextUnformatted(row->address,NULL);
-      igTableSetColumnIndex(2); if(row->players<0) igTextDisabled("미확인"); else igText("%d",row->players);
+      if(igIsItemVisible()) {
+        server_status_request(row->address);
+        server_status_request_population(row->address);
+      }
+      if(igIsItemHovered(0)) ui_set_tooltip("%s\n%s",row->location[0]?row->location:"Unknown city",row->address);
+      char address_label[300]; server_label(row->address,address_label,sizeof(address_label));
+      igTableSetColumnIndex(1); igTextUnformatted(address_label,NULL);
+      igTableSetColumnIndex(2);
+      if(populations[i]>=0) igText("%d",populations[i]);
+      else if(status->population_pending) igTextDisabled("Checking");
+      else if(status->population_failed) igTextDisabled("No response");
+      else igTextDisabled("Unknown");
+      if(igIsItemHovered(0) && populations[i]>=0) {
+        char age[80]; age_text(population_times[i],age,sizeof(age));
+        ui_set_tooltip("Snake count reported by %s, including bots.\nChecked: %s",game_counts[i]?"game server":"list provider",age);
+      }
       igTableSetColumnIndex(3);
-      if(status->pending) igTextDisabled("측정 중");
-      else if(status->failed) igTextDisabled("응답 없음");
-      else if(status->ping_ms<0) igTextDisabled("미측정");
+      if(status->pending) igTextDisabled("Measuring");
+      else if(status->failed) igTextDisabled("No response");
+      else if(status->ping_ms<0) igTextDisabled("Not measured");
       else igText("%d ms",status->ping_ms);
-      if(igIsItemHovered(0)) igSetTooltip("이 PC에서 측정한 /ptc 응답 시간입니다. 실제 게임 핑과 다를 수 있습니다.");
-      igTableSetColumnIndex(4); char age[80]; age_text(row->updated_at,age,sizeof(age)); igTextUnformatted(age,NULL);
+      if(igIsItemHovered(0)) ui_set_tooltip("Response time to /ptc measured by this PC. Actual gameplay ping may differ.");
+      igTableSetColumnIndex(4); char age[80]; age_text(population_times[i],age,sizeof(age));
+      if(populations[i]>=0) igText("%s · %s",game_counts[i]?"Game data":"List data",age);
+      else igTextDisabled(status->population_failed?"Player count query failed":"Player count pending");
       igPopID();
     }
     igEndTable();
@@ -128,31 +157,31 @@ void ui_server_browser(tenv* env,float width) {
   if(compact) igEndTabItem();
   }
   server_catalog_entry* picked=NULL;
-  for(int i=0;i<catalog.count;i++) if(!strcmp(selected,catalog.entries[i].address)) picked=&catalog.entries[i];
-  bool show_ranking=!compact || (tabs_open && igBeginTabItem("상위 10명",NULL,0));
+  for(int i=0;i<n;i++) if(!strcmp(selected,catalog.entries[order[i]].address)) picked=&catalog.entries[order[i]];
+  bool show_ranking=!compact || (tabs_open && igBeginTabItem("Top 10",NULL,0));
   if(show_ranking) {
   igSpacing();
   if(picked) {
     char age[80]; age_text(picked->updated_at,age,sizeof(age));
     igText("%s · %s · %s",picked->address,country_name(picked->country),picked->location);
-    igTextDisabled("상위 10명 · %s",age);
+    igTextDisabled("Top 10 · %s",age);
     server_status_request(picked->address);
-  } else igTextDisabled("서버를 선택하면 상위 10명의 닉네임과 점수가 표시됩니다.");
+  } else igTextDisabled("Select a server to view its top 10 names and scores.");
   igGetContentRegionAvail(&avail);
   float ranking_height=fmaxf(80,avail.y-igGetFrameHeightWithSpacing()*2.5f);
   igBeginChild_Str("##server_ranking_panel",(ImVec2){0,ranking_height},ImGuiChildFlags_Borders,ImGuiWindowFlags_NoScrollbar);
   if(igBeginTable("##server_leaders",3,ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY,(ImVec2){0,0},0)) {
-    igTableSetupColumn("순위",ImGuiTableColumnFlags_WidthFixed,60,0);
-    igTableSetupColumn("닉네임",ImGuiTableColumnFlags_WidthStretch,1,0);
-    igTableSetupColumn("점수",ImGuiTableColumnFlags_WidthFixed,140,0);
+    igTableSetupColumn("Rank",ImGuiTableColumnFlags_WidthFixed,60,0);
+    igTableSetupColumn("Nickname",ImGuiTableColumnFlags_WidthStretch,1,0);
+    igTableSetupColumn("Score",ImGuiTableColumnFlags_WidthFixed,140,0);
     igTableSetupScrollFreeze(0,1); igTableHeadersRow();
     if(picked) for(int i=0;i<picked->leader_count;i++) {
       server_leader* p=&picked->leaders[i];
       igTableNextRow(0,0); igTableSetColumnIndex(0); igText("%d",p->rank);
-      igTableSetColumnIndex(1); igTextUnformatted(p->name[0]?p->name:"(이름 없음)",NULL);
+      igTableSetColumnIndex(1); igTextUnformatted(p->name[0]?p->name:"(unnamed)",NULL);
       igTableSetColumnIndex(2); igText("%d",p->score);
     }
-    if(picked && !picked->leader_count) { igTableNextRow(0,0); igTableSetColumnIndex(1); igTextDisabled("순위 정보 없음"); }
+    if(picked && !picked->leader_count) { igTableNextRow(0,0); igTableSetColumnIndex(1); igTextDisabled("No leaderboard data"); }
     igEndTable();
   }
   igEndChild();
@@ -160,10 +189,10 @@ void ui_server_browser(tenv* env,float width) {
   }
   if(tabs_open) igEndTabBar();
   igBeginDisabled(!picked);
-  bool join=igButton("선택한 서버로 접속",(ImVec2){260,0});
+  bool join=igButton("Join selected server",(ImVec2){260,0});
   igEndDisabled(); igSameLine(0,-1);
-  if(igButton("닫기",(ImVec2){80,0})) igCloseCurrentPopup();
-  igTextDisabled("목록 출처: leaderboard.0x0efe.dev (saya) · 핑: 내 PC 측정");
+  if(igButton("Close",(ImVec2){80,0})) igCloseCurrentPopup();
+  igTextDisabled("List: saya / saved / recent · Ping: measured locally");
   if(join && picked) {
     strcpy(env->usr->usrs.ipv4,picked->address);
     igCloseCurrentPopup();

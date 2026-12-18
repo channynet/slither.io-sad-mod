@@ -29,7 +29,7 @@ void ui_settings(tenv* env) {
   igSpacing();
   ImVec2 available; igGetContentRegionAvail(&available);
   float child_window_height=fmaxf(80,available.y-frame_height*2-style->ItemSpacing.y*4);
-  if (igBeginTabBar("##settings_tabs", ImGuiTabBarFlags_None)) {
+  if (igBeginTabBar("##settings_tabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
     if(igBeginTabItem("General",NULL,0)) {
     igBeginChild_Str("general_settings_child_holder",
                      (ImVec2){0, child_window_height}, ImGuiChildFlags_AlwaysUseWindowPadding,
@@ -39,8 +39,6 @@ void ui_settings(tenv* env) {
       igTableNextRow(ImGuiTableRowFlags_None, 0);
       igTableSetColumnIndex(0);
       igIndent(style->WindowPadding.x);
-      igAlignTextToFramePadding();
-      igText("Strict VSync");
       igAlignTextToFramePadding();
       igText("Cursor size");
       igAlignTextToFramePadding();
@@ -73,11 +71,6 @@ void ui_settings(tenv* env) {
       igText("Laser thickness");
 
       igTableSetColumnIndex(1);
-      if (igCheckbox("##vsync", &usrs->vsync)) {
-        env->config.vsync = usrs->vsync;
-        twindow_request_refresh(env->wnd);
-      }
-      igSetItemTooltip("기본은 저지연 화면 찢어짐 방지, 체크하면 일정한 화면 갱신을 우선합니다.");
       igSetNextItemWidth(-1);
       igSliderInt("##cursor size", &usrs->cursor_size, 16, 64, "%d px",
                   ImGuiSliderFlags_AlwaysClamp);
@@ -120,7 +113,7 @@ void ui_settings(tenv* env) {
     igEndTabItem();
     }
 
-    if(igBeginTabItem("화면",NULL,0)) {
+    if(igBeginTabItem("Display",NULL,0)) {
       igBeginChild_Str("display_settings",(ImVec2){0,child_window_height},
                       ImGuiChildFlags_AlwaysUseWindowPadding,0);
       menu_background_settings(env);
@@ -128,10 +121,26 @@ void ui_settings(tenv* env) {
       igEndChild();
       igEndTabItem();
     }
-    if(igBeginTabItem("플레이",NULL,0)) {
+    if(igBeginTabItem("Gameplay",NULL,0)) {
       igBeginChild_Str("gameplay_settings",(ImVec2){0,child_window_height},
                       ImGuiChildFlags_AlwaysUseWindowPadding,0);
       ntl_gameplay_settings(env);
+      igEndChild();
+      igEndTabItem();
+    }
+
+    if(igBeginTabItem("Team",NULL,0)) {
+      igBeginChild_Str("team_settings",(ImVec2){0,child_window_height},
+                      ImGuiChildFlags_AlwaysUseWindowPadding,0);
+      ntl_team_settings(env);
+      igEndChild();
+      igEndTabItem();
+    }
+
+    if(igBeginTabItem("Performance",NULL,0)) {
+      igBeginChild_Str("performance_settings",(ImVec2){0,child_window_height},
+                      ImGuiChildFlags_AlwaysUseWindowPadding,0);
+      ntl_performance_settings(env);
       igEndChild();
       igEndTabItem();
     }
@@ -234,7 +243,7 @@ void ui_settings(tenv* env) {
       igEndTabItem();
     }
 
-    if(igBeginTabItem("봇 조종",NULL,0)) {
+    if(igBeginTabItem("Bots",NULL,0)) {
       igBeginChild_Str("swarm_settings",(ImVec2){0,child_window_height},ImGuiChildFlags_AlwaysUseWindowPadding,0);
       snake_swarm_settings(env);
       igEndChild();igEndTabItem();

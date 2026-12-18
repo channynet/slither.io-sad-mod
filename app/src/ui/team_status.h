@@ -19,7 +19,7 @@ static inline void team_status_build(team_status_view* view,const ntl_reply* rep
   for(int i=0;i<reply->count && i<NTL_MEMBERS;i++) {
     const ntl_member* m=&reply->rows[i]; team_status_row* row=&view->rows[view->count++];
     ntl_plain(strlen(m->nick)>=8?m->nick+8:m->nick,row->name,sizeof(row->name));
-    if(!row->name[0]) strcpy(row->name,"이름 없음");
+    if(!row->name[0]) strcpy(row->name,"Unnamed");
     ntl_plain(m->server,row->server,sizeof(row->server));
     row->self=!strcmp(m->nick,own); row->menu=!strcmp(m->server,"_GAME_MENU_");
     row->same_server=!row->menu && !strcmp(m->server,current); row->sos=m->sos;

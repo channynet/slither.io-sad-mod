@@ -7,6 +7,7 @@ typedef struct fd_instance {
   vec3s circle;
   vec4s color;
   float flicker;
+  float style;
 } fd_instance;
 
 typedef struct fd_renderer {

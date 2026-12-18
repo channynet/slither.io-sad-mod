@@ -53,6 +53,12 @@ static LONG wlan_signal(void) {
   WlanFreeMemory(attributes);
   return quality;
 }
+// Latency tuning must yield to connectivity on a weak or unknown link.
+// Separate release/re-enable thresholds avoid toggling scans on every sample.
+static bool tuning_allowed(bool requested,bool connected,LONG quality,bool applied) {
+  if(!requested || !connected || quality<0) return false;
+  return quality >= (applied ? 50 : 70);
+}
 static DWORD gateway_address(void) {
   MIB_IPFORWARDROW row;
   // Route towards a public address; its next hop is the home router.
@@ -83,11 +89,13 @@ static DWORD WINAPI worker(void* unused) {
       bool was=wlan_connected; wlan_find();
       if(wlan_connected!=was) applied=0;  // a new connection starts with default options
     }
-    LONG wanted=InterlockedCompareExchange(&wanted_tuning,0,0);
+    LONG quality=wlan_signal();
+    LONG wanted=tuning_allowed(InterlockedCompareExchange(&wanted_tuning,0,0)!=0,
+                               wlan_connected,quality,applied!=0);
     if(wanted!=applied || (wanted && tick%30==0)) {
       InterlockedExchange(&tuned_bits,wlan_tune(wanted!=0)); applied=wanted;
     }
-    InterlockedExchange(&signal_quality,wlan_signal());
+    InterlockedExchange(&signal_quality,quality);
     InterlockedExchange(&gateway_us,gateway_ping(icmp,gateway));
     tick++;
     ULONGLONG spent=GetTickCount64()-started;

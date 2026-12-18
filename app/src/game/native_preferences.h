@@ -25,17 +25,28 @@ typedef struct {
   bool safe_wall_tight;  // use safe_wall_distance instead of NTL's offset (default on)
   float safe_wall_distance; // 0..20: head centre this far inside the wall (1 = flush)
   bool fire_skin;      // legacy fire selection
-  int special_skin;    // 0 none, 1 fire, 2 ice, 3 lightning, 4 aurora, 5 stars, 6 water
+  int special_skin;    // 0 none, 1 fire, 2 ice, 3 lightning, 4 aurora, 5 stars, 6 water, 7 rainbow, 8 centipede, 9 python
   float fire_strength; // 0.2..1.5: flame size and glow
   bool net_stats;      // FPS and ping always shown at the bottom of the screen
   float start_zoom;    // NTL "Start zoom": zoom at the start of every game (1 = normal), 0.2..3
+  bool threat_zoom;    // Hold Q for threat-aware camera zoom during direct play.
   bool wall_semaphore; // NTL "Dynamic border semaphore": wall red shrinking, orange still, green growing
   bool glass_border;   // NTL "Glass Border": a faint wall line
   bool sos_chat;       // NTL "Send chat alert when SOS": turning SOS on also sends "Help me!"
   int skin_mode;       // NTL "Graphics": 0 skins, 1 skinless (one plain colour each), 2 high visibility
   bool keep_own_skin;  // the graphics mode leaves my own snake as it is
+  bool hide_food, duel_skin;
+  bool team_skin_enabled;
+  int team_skin;
+  bool no_mod_visuals; // Rendering preset only; stored appearance and gameplay settings stay intact.
+  bool gpu_saving;
+  int food_style;      // 0 original, 1 gem, 2 neon, 3 pastel
+  bool food_custom_color;
+  float food_tint[3], food_size, food_brightness;
   float others_opacity;// other snakes' opacity, 0.15..1
   float hug_gap;       // body hug (E): how far the nose keeps outside the enemy's hitbox, 0..30
+  bool window_known;   // window_x/y set: the next start opens on that monitor
+  int window_x, window_y; // the window's last centre, screen coordinates
 } native_preferences;
 extern native_preferences native_prefs;
 bool native_preferences_load(const char* path, native_preferences* out);

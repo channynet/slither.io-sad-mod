@@ -60,6 +60,45 @@ void window_resize_callback(GLFWwindow* window, int width, int height) {
   env->wnd->_refresh = true;
 }
 
+// The monitor holding the point (screen coordinates), or NULL when none does.
+static GLFWmonitor* monitor_at(int x, int y) {
+  int count = 0;
+  GLFWmonitor** monitors = glfwGetMonitors(&count);
+  for (int i = 0; i < count; i++) {
+    const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+    int mx, my; glfwGetMonitorPos(monitors[i], &mx, &my);
+    if (mode && x >= mx && y >= my && x < mx + mode->width && y < my + mode->height) return monitors[i];
+  }
+  return NULL;
+}
+// The monitor showing most of the window (the primary one if it is on none).
+static GLFWmonitor* window_monitor(GLFWwindow* handle) {
+  int wx, wy, ww, wh, count = 0;
+  glfwGetWindowPos(handle, &wx, &wy);
+  glfwGetWindowSize(handle, &ww, &wh);
+  GLFWmonitor** monitors = glfwGetMonitors(&count);
+  GLFWmonitor* best = glfwGetPrimaryMonitor();
+  long long best_area = 0;
+  for (int i = 0; i < count; i++) {
+    const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+    int mx, my; glfwGetMonitorPos(monitors[i], &mx, &my);
+    if (!mode) continue;
+    long long w = (long long)fmin(wx + ww, mx + mode->width) - fmax(wx, mx);
+    long long h = (long long)fmin(wy + wh, my + mode->height) - fmax(wy, my);
+    if (w > 0 && h > 0 && w * h > best_area) { best_area = w * h; best = monitors[i]; }
+  }
+  return best;
+}
+
+bool twindow_center(twindow* window, int out[2]) {
+  if (glfwGetWindowAttrib(window->handle, GLFW_ICONIFIED)) return false;   // minimized: no real place
+  int x, y, w, h;
+  glfwGetWindowPos(window->handle, &x, &y);
+  glfwGetWindowSize(window->handle, &w, &h);
+  out[0] = x + w / 2; out[1] = y + h / 2;
+  return monitor_at(out[0], out[1]) != NULL;
+}
+
 twindow* twindow_create(tenv* env, trender_func render_func,
                         tresize_func resize_func) {
   twindow* window = malloc(sizeof(twindow));
@@ -90,7 +129,12 @@ twindow* twindow_create(tenv* env, trender_func render_func,
 #endif
 
   GLFWmonitor* primary = glfwGetPrimaryMonitor();
-  const GLFWvidmode* vidmode = glfwGetVideoMode(primary);
+  // With several monitors, open on the one the window was last used on.
+  GLFWmonitor* home = env->config.start_known ?
+      monitor_at(env->config.start_point[0], env->config.start_point[1]) : NULL;
+  if (!home) home = primary;
+  const GLFWvidmode* vidmode = glfwGetVideoMode(home);
+  int hx, hy; glfwGetMonitorPos(home, &hx, &hy);
 
   float padding = 0.8f;
   int mw = vidmode->width * padding;
@@ -99,9 +143,23 @@ twindow* twindow_create(tenv* env, trender_func render_func,
     mh = vidmode->height * padding;
     mw = mh * env->config.aspect_ratio;
   }
-  int mx = (vidmode->width - mw) / 2;
-  int my = (vidmode->height - mh) / 2;
+  int mx = hx + (vidmode->width - mw) / 2;
+  int my = hy + (vidmode->height - mh) / 2;
 
+  if (env->config.fixed_size[0] > 0 && env->config.fixed_size[1] > 0) {
+    // Video mode: a borderless, fixed window of the video's size; it may reach past the screen
+    // (the image drawn into is whole either way).
+    window->size[0] = window->lsize[0] = env->config.fixed_size[0];
+    window->size[1] = window->lsize[1] = env->config.fixed_size[1];
+    window->lpos[0] = env->config.fixed_pos[0];
+    window->lpos[1] = env->config.fixed_pos[1];
+    glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_POSITION_X, env->config.fixed_pos[0]);
+    glfwWindowHint(GLFW_POSITION_Y, env->config.fixed_pos[1]);
+    window->handle = glfwCreateWindow(window->size[0], window->size[1], env->config.title, NULL, NULL);
+    glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
+  } else
 #ifdef __APPLE__
   if (false) {                                 // windowed first, then the system full screen below
 #else
@@ -117,10 +175,9 @@ twindow* twindow_create(tenv* env, trender_func render_func,
     // Borderless window covering the screen, not an exclusive full-screen mode: an exclusive
     // window is minimized by Windows whenever anything else takes focus (a messenger popup, a
     // notification), and the game then stops until it is clicked back.
-    int px, py; glfwGetMonitorPos(primary, &px, &py);
     glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
-    glfwWindowHint(GLFW_POSITION_X, px);
-    glfwWindowHint(GLFW_POSITION_Y, py);
+    glfwWindowHint(GLFW_POSITION_X, hx);
+    glfwWindowHint(GLFW_POSITION_Y, hy);
     window->handle =
         glfwCreateWindow(window->size[0], window->size[1], env->config.title, NULL, NULL);
     glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
@@ -210,7 +267,8 @@ void twindow_toggle_fullscreen(twindow* window) {
   window->env->config.fullscreen = want;
   return;
 #endif
-  GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+  // The monitor the window is on now, not the primary one (two monitors: stay where it is).
+  GLFWmonitor* monitor = window_monitor(window->handle);
   const GLFWvidmode* mode = glfwGetVideoMode(monitor);
 
   if (!window->env->config.fullscreen) {

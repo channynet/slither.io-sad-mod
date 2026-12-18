@@ -2378,6 +2378,10 @@ struct mg_connection {
   struct mg_iobuf rtls;           // TLS only: encrypted data buffered before decryption
   mg_event_handler_t fn;          // User event handler
   void *fn_data;                  // User-supplied argument passed to fn
+  // Local diagnostics belong to the socket, not a manager-local numeric ID.
+  void (*ws_send_hook)(struct mg_connection *, const void *, size_t);
+  int io_end;                     // 0: none, 1: recv ended, 2: send failed
+  int io_end_err;                 // Socket error; recv error 0 means EOF
   mg_event_handler_t pfn;         // Protocol-level handler (set by protocol modules)
   void *pfn_data;                 // Protocol-level handler argument
   char data[MG_DATA_SIZE];        // Scratch space for protocol state; freely readable

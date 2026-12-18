@@ -1,3 +1,4 @@
+#include "replay_appearance.h"
 #include "duel_board.h"
 #include "../user.h"
 #include "../network/ntl.h"
@@ -93,6 +94,7 @@ void duel_kill_confirmed(void) {
 void duel_game_over(game_data* game) { own_death(game,get_snake(game,game->data.snake_id)); }
 
 void duel_board_draw(tenv* env) {
+  if(appearance_hide_duel()) return;
   game_data* game=&env->usr->gdata;
   if(game->curr_screen!=PLAYING || !twindow_key_down(env->wnd,GLFW_KEY_W)) return;
   if(igGetIO_Nil()->WantTextInput || ntl_chat_typing()) return;
@@ -104,13 +106,13 @@ void duel_board_draw(tenv* env) {
   igSetNextWindowBgAlpha(0.82f);
   igBegin("##duel_board",NULL,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDocking|
       ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav);
-  igText("상대 전적   킬 %d · 데스 %d",kills,deaths);
+  igText("Opponent record   Kills %d · Deaths %d",kills,deaths);
   igSeparator();
-  if(!rows) igTextColored((ImVec4){1,1,1,.6f},"아직 기록이 없습니다");
+  if(!rows) igTextColored((ImVec4){1,1,1,.6f},"No encounters recorded yet");
   else if(igBeginTable("##duel_rows",3,ImGuiTableFlags_SizingFixedFit,(ImVec2){0},0)) {
-    igTableSetupColumn("상대",ImGuiTableColumnFlags_WidthFixed,260,0);
-    igTableSetupColumn("킬",ImGuiTableColumnFlags_WidthFixed,56,0);
-    igTableSetupColumn("데스",ImGuiTableColumnFlags_WidthFixed,56,0);
+    igTableSetupColumn("Opponent",ImGuiTableColumnFlags_WidthFixed,260,0);
+    igTableSetupColumn("Kills",ImGuiTableColumnFlags_WidthFixed,56,0);
+    igTableSetupColumn("Deaths",ImGuiTableColumnFlags_WidthFixed,56,0);
     igTableHeadersRow();
     int count=tdarray_length(game->data.snakes);
     for(int k=0;k<rows;k++) {
@@ -128,6 +130,6 @@ void duel_board_draw(tenv* env) {
     }
     igEndTable();
   }
-  if(table.other_deaths) igTextColored((ImVec4){1,1,1,.6f},"벽·기타로 죽음 %d",table.other_deaths);
+  if(table.other_deaths) igTextColored((ImVec4){1,1,1,.6f},"Wall / other deaths %d",table.other_deaths);
   igEnd(); igPopFont();
 }

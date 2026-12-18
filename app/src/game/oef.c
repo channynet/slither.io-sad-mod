@@ -1,5 +1,7 @@
 #include "oef.h"
+#include "video_export.h"
 #include "ntl_bot.h"
+#include "replay_bar.h"
 
 #include "../user.h"
 
@@ -8,7 +10,7 @@ void time_step(tenv* env) {
   tcontext* ctx = env->ctx;
   game_data* gdata = &usr->gdata;
 
-  double time_sec = glfwGetTime();
+  double time_sec = game_time();
   gdata->data.ctm = time_sec * 1000;
 
   if (gdata->data.follow_view) gdata->data.play_etm = time_sec;
@@ -17,6 +19,7 @@ void time_step(tenv* env) {
   gdata->data.vfr = (gdata->data.ctm - gdata->data.ltm) / 8.0f;
   if (gdata->data.vfr > 5) gdata->data.vfr = 5;
   if (gdata->data.vfr < 0) gdata->data.vfr = 0;
+  gdata->data.vfr *= (float)replay_bar_speed(gdata);   // a preview played faster or slower
   gdata->data.avfr = gdata->data.vfr;
   gdata->data.ltm = gdata->data.ctm;
 
@@ -49,10 +52,7 @@ void oef(tenv* env) {
   user_settings* usrs = &usr->usrs;
   gameplay_mode* mode = usrs->modes + usrs->hotkeys[HOTKEY_ASSIST].active;
 
-  gdata->data.gsc = usrs->smooth_zoom
-                        ? glm_lerp(gdata->data.gsc, gdata->data.ms_zoom,
-                                   0.25f * gdata->data.vfr)
-                        : gdata->data.ms_zoom;
+  gdata->data.gsc = threat_zoom_update(env);
 
   // update flux:
   if (gdata->data.vfrb > 0) {
@@ -84,6 +84,7 @@ void oef(tenv* env) {
     snake* o = gdata->data.snakes + i;
     float mang = gdata->data.mamu * gdata->data.vfr * o->scang * o->spang;
     float csp = o->sp * gdata->data.vfr / 4.0f;
+    if (o->replay_pose) csp = 0;  // a full pose already includes the head's movement
     if (csp > o->msl) csp = o->msl;
     if (o->sep != o->wsep) {
       if (o->sep < o->wsep) {

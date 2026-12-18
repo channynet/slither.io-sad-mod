@@ -2,6 +2,22 @@
 #include "../platform/compat.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#ifdef _WIN32
+#include <pdh.h>
+#include <pdhmsg.h>
+#endif
+
+// Whole-PC load, sampled once a second on the writer thread (never in the game loop): a slow
+// second with the GPU or CPU busy in another program is that program, not the game.
+// Percentages: -1 where Windows does not give the counter. Programs: name without ".exe".
+typedef struct {
+  float cpu,own_cpu,top_cpu_pct,gpu,top_gpu_pct; double cost_ms;
+  char top_cpu[48],top_gpu[48];
+} sys_load;
+static void load_open(void);
+static void load_sample(sys_load* out);
+static void load_close(void);
 
 typedef struct {
   double seconds,mean_ms,max_ms,stage[PERF_COUNT],worst[PERF_COUNT],ping_ms,max_ping_ms;
@@ -63,13 +79,15 @@ static FILE* open_trace(void) {
   archive_previous();
   MoveFileExA("performance.csv","performance.previous.csv",MOVEFILE_REPLACE_EXISTING);
   FILE* f=fopen("performance.csv","wb");
-  if(f) fputs("seconds,frames,mean_ms,max_ms,over33,wait_ms,network_ms,update_ms,geometry_ms,submit_ms,pacing_ms,rx_bytes,max_backlog_bytes,max_sprites,max_foods,present_mode,images,last_ping_ms,max_ping_ms,bot_ms,commands_ms,queue_submit_ms,present_ms,playing_frames,worst_playing,worst_wait_ms,worst_network_ms,worst_update_ms,worst_geometry_ms,worst_submit_ms,worst_pacing_ms,worst_bot_ms,worst_commands_ms,worst_queue_submit_ms,worst_present_ms,connection_id,tcp_rtt_ms,tcp_min_rtt_ms,tcp_retrans_bytes,ping_send_queue_ms,max_poll_gap_ms,prompt_ack,gateway_ms,wifi_signal,wifi_scans,wifi_roams,wifi_tuned,draw_game_ms,draw_minimap_ms,draw_ui_ms,events_ms,oversleep_ms,worst_events_ms,worst_oversleep_ms,safe_wall,safe_wall_steers,wall_gap_min,gpu_game_ms,worst_gpu_game_ms,unfocused_frames,minimized_ms,gpu_bg_ms,gpu_food_ms,gpu_glow_ms,gpu_body_ms,gpu_border_ms,gpu_minimap_ms,gpu_ui_ms,clock\n",f);
+  if(f) fputs("seconds,frames,mean_ms,max_ms,over33,wait_ms,network_ms,update_ms,geometry_ms,submit_ms,pacing_ms,rx_bytes,max_backlog_bytes,max_sprites,max_foods,present_mode,images,last_ping_ms,max_ping_ms,bot_ms,commands_ms,queue_submit_ms,present_ms,playing_frames,worst_playing,worst_wait_ms,worst_network_ms,worst_update_ms,worst_geometry_ms,worst_submit_ms,worst_pacing_ms,worst_bot_ms,worst_commands_ms,worst_queue_submit_ms,worst_present_ms,connection_id,tcp_rtt_ms,tcp_min_rtt_ms,tcp_retrans_bytes,ping_send_queue_ms,max_poll_gap_ms,prompt_ack,gateway_ms,wifi_signal,wifi_scans,wifi_roams,wifi_tuned,draw_game_ms,draw_minimap_ms,draw_ui_ms,events_ms,oversleep_ms,worst_events_ms,worst_oversleep_ms,safe_wall,safe_wall_steers,wall_gap_min,gpu_game_ms,worst_gpu_game_ms,unfocused_frames,minimized_ms,gpu_bg_ms,gpu_food_ms,gpu_glow_ms,gpu_body_ms,gpu_border_ms,gpu_minimap_ms,gpu_ui_ms,clock,sys_cpu_pct,own_cpu_pct,top_cpu_program,top_cpu_pct,sys_gpu_pct,top_gpu_program,top_gpu_pct,load_sample_ms\n",f);
   return f;
 }
 static DWORD WINAPI writer(void* unused) {
   FILE* f=open_trace(); unsigned written=0;
+  load_open();
   for(;;) {
     DWORD result=WaitForSingleObject(stop,1000);
+    sys_load load; load_sample(&load);
     trace_row batch[64]; unsigned count=0;
     EnterCriticalSection(&lock);
     while(tail!=head) { batch[count++]=rows[tail]; tail=(tail+1)%64; }
@@ -101,6 +119,11 @@ static DWORD WINAPI writer(void* unused) {
                 r->stage[PERF_GPU_BODY],r->stage[PERF_GPU_BORDER],r->stage[PERF_GPU_MINIMAP],r->stage[PERF_GPU_UI]);
         // Local wall-clock time, to match a row with what the player saw.
         fprintf(f,",%02d:%02d:%02d",r->clock.wHour,r->clock.wMinute,r->clock.wSecond);
+        // Whole PC in the second before this row was written: CPU % (all cores = 100), this
+        // client's share, the program using the most CPU (all its processes together), GPU %
+        // (busiest engine, all programs), the program using the most GPU, and the sampling cost.
+        fprintf(f,",%.1f,%.1f,%s,%.1f,%.1f,%s,%.1f,%.2f",load.cpu,load.own_cpu,load.top_cpu,load.top_cpu_pct,
+                load.gpu,load.top_gpu,load.top_gpu_pct,load.cost_ms);
         fputc('\n',f);
       }
       written++;
@@ -109,6 +132,7 @@ static DWORD WINAPI writer(void* unused) {
     if(result==WAIT_OBJECT_0) break;
   }
   if(f) fclose(f);
+  load_close();
   return 0;
 }
 void perf_trace_init(void) {
@@ -172,3 +196,124 @@ void perf_frame(int sprites,int foods,int mode,int images) {
   }
   period=now; playing_frames=worst_playing=0; memset(worst_stages,0,sizeof(worst_stages)); frames=slow=rx=backlog=sprites_max=foods_max=0; sum=max_frame=max_ping=0; memset(stages,0,sizeof(stages));
 }
+
+#ifdef _WIN32
+static PDH_HQUERY load_query;
+static PDH_HCOUNTER load_total,load_procs,load_ids,load_engines;
+static unsigned load_cpus=1;
+static ULONGLONG own_cpu_last,own_wall_last;
+static void load_open(void) {
+  SYSTEM_INFO info; GetSystemInfo(&info); load_cpus=info.dwNumberOfProcessors?info.dwNumberOfProcessors:1;
+  if(PdhOpenQueryW(NULL,0,&load_query)!=ERROR_SUCCESS) { load_query=NULL; return; }
+  if(PdhAddEnglishCounterW(load_query,L"\\Processor(_Total)\\% Processor Time",0,&load_total)!=ERROR_SUCCESS) load_total=NULL;
+  if(PdhAddEnglishCounterW(load_query,L"\\Process(*)\\% Processor Time",0,&load_procs)!=ERROR_SUCCESS) load_procs=NULL;
+  if(PdhAddEnglishCounterW(load_query,L"\\Process(*)\\ID Process",0,&load_ids)!=ERROR_SUCCESS) load_ids=NULL;
+  if(PdhAddEnglishCounterW(load_query,L"\\GPU Engine(*)\\Utilization Percentage",0,&load_engines)!=ERROR_SUCCESS) load_engines=NULL;
+  PdhCollectQueryData(load_query);                // rates need two samples; the first row has the next one
+}
+static void load_close(void) { if(load_query) PdhCloseQuery(load_query); load_query=NULL; }
+static PDH_FMT_COUNTERVALUE_ITEM_W* load_items(PDH_HCOUNTER counter,DWORD* count) {
+  DWORD size=0; *count=0;
+  if(!counter || PdhGetFormattedCounterArrayW(counter,PDH_FMT_DOUBLE|PDH_FMT_NOCAP100,&size,count,NULL)!=PDH_MORE_DATA) return NULL;
+  PDH_FMT_COUNTERVALUE_ITEM_W* items=malloc(size);
+  if(items && PdhGetFormattedCounterArrayW(counter,PDH_FMT_DOUBLE|PDH_FMT_NOCAP100,&size,count,items)==ERROR_SUCCESS) return items;
+  free(items); *count=0; return NULL;
+}
+// A program name for the CSV: no path, no ".exe", no "#2" instance number, nothing that breaks a CSV cell.
+static void load_name(const wchar_t* name,char* out,size_t size) {
+  wchar_t clean[64]; size_t n=0;
+  const wchar_t* slash=wcsrchr(name,L'\\'); if(slash) name=slash+1;
+  for(;name[n] && n<63;n++) clean[n]=name[n];
+  clean[n]=0;
+  wchar_t* cut=wcschr(clean,L'#'); if(cut) *cut=0;
+  size_t len=wcslen(clean);
+  if(len>4 && !_wcsicmp(clean+len-4,L".exe")) clean[len-4]=0;
+  if(!WideCharToMultiByte(CP_UTF8,0,clean,-1,out,(int)size,NULL,NULL)) { snprintf(out,size,"?"); return; }
+  for(char* c=out;*c;c++) if(*c==',' || *c=='"' || *c=='\r' || *c=='\n') *c='_';
+}
+static void load_sample(sys_load* out) {
+  double began=perf_now();
+  *out=(sys_load){.cpu=-1,.own_cpu=-1,.top_cpu_pct=-1,.gpu=-1,.top_gpu_pct=-1};
+  // This client: its CPU time over the wall time since the last sample, all cores = 100.
+  FILETIME created,ended,kernel,user,now;
+  GetSystemTimeAsFileTime(&now);
+  if(GetProcessTimes(GetCurrentProcess(),&created,&ended,&kernel,&user)) {
+    ULONGLONG cpu=((ULONGLONG)kernel.dwHighDateTime<<32|kernel.dwLowDateTime)+((ULONGLONG)user.dwHighDateTime<<32|user.dwLowDateTime);
+    ULONGLONG wall=(ULONGLONG)now.dwHighDateTime<<32|now.dwLowDateTime;
+    if(own_wall_last && wall>own_wall_last) out->own_cpu=(float)(100.0*(cpu-own_cpu_last)/(wall-own_wall_last)/load_cpus);
+    own_cpu_last=cpu; own_wall_last=wall;
+  }
+  if(load_query && PdhCollectQueryData(load_query)==ERROR_SUCCESS) {
+    PDH_FMT_COUNTERVALUE value;
+    if(load_total && PdhGetFormattedCounterValue(load_total,PDH_FMT_DOUBLE,NULL,&value)==ERROR_SUCCESS && value.CStatus<=PDH_CSTATUS_NEW_DATA)
+      out->cpu=(float)value.doubleValue;
+    // Programs: all processes of one program together (chrome, chrome#1, ... are one).
+    DWORD count; PDH_FMT_COUNTERVALUE_ITEM_W* items=load_items(load_procs,&count);
+    if(items) {
+      double best=-1; const wchar_t* best_name=NULL;
+      for(DWORD i=0;i<count;i++) {
+        const wchar_t* name=items[i].szName;
+        if(!wcscmp(name,L"_Total") || !wcscmp(name,L"Idle") || items[i].FmtValue.CStatus>PDH_CSTATUS_NEW_DATA) continue;
+        size_t base=wcscspn(name,L"#");
+        bool seen=false;
+        for(DWORD j=0;j<i && !seen;j++) seen=wcscspn(items[j].szName,L"#")==base && !wcsncmp(items[j].szName,name,base);
+        if(seen) continue;
+        double sum=0;
+        for(DWORD j=i;j<count;j++)
+          if(wcscspn(items[j].szName,L"#")==base && !wcsncmp(items[j].szName,name,base) && items[j].FmtValue.CStatus<=PDH_CSTATUS_NEW_DATA)
+            sum+=items[j].FmtValue.doubleValue;
+        if(sum>best) { best=sum; best_name=name; }
+      }
+      if(best_name) { out->top_cpu_pct=(float)(best/load_cpus); load_name(best_name,out->top_cpu,sizeof(out->top_cpu)); }
+      free(items);
+    }
+    // GPU engines: "pid_1234_luid_..._phys_0_eng_3_engtype_3D". The GPU's load is its busiest
+    // engine (all programs on it added), a program's is its busiest engine (as Task Manager shows).
+    items=load_items(load_engines,&count);
+    if(items) {
+      enum { ENGINES=64,PIDS=256 };
+      static wchar_t engine[ENGINES][80]; double engine_sum[ENGINES]; int engines=0;
+      DWORD pid[PIDS]; double pid_best[PIDS]; int pids=0;
+      for(DWORD i=0;i<count;i++) {
+        if(items[i].FmtValue.CStatus>PDH_CSTATUS_NEW_DATA) continue;
+        const wchar_t* name=items[i].szName; double v=items[i].FmtValue.doubleValue;
+        const wchar_t* p=wcsstr(name,L"pid_"); const wchar_t* luid=wcsstr(name,L"_luid_");
+        if(!p || !luid) continue;
+        DWORD id=wcstoul(p+4,NULL,10);
+        const wchar_t* type=wcsstr(luid,L"_engtype_"); size_t len=type?(size_t)(type-luid):wcslen(luid);
+        if(len>=80) len=79;
+        int e=0; while(e<engines && (wcslen(engine[e])!=len || wcsncmp(engine[e],luid,len))) e++;
+        if(e==engines && engines<ENGINES) { wcsncpy(engine[e],luid,len); engine[e][len]=0; engine_sum[e]=0; engines++; }
+        if(e<engines) engine_sum[e]+=v;
+        int k=0; while(k<pids && pid[k]!=id) k++;
+        if(k==pids && pids<PIDS) { pid[k]=id; pid_best[k]=0; pids++; }
+        if(k<pids && v>pid_best[k]) pid_best[k]=v;
+      }
+      if(engines) { double top=0; for(int e=0;e<engines;e++) if(engine_sum[e]>top) top=engine_sum[e]; out->gpu=(float)(top>100?100:top); }
+      int best=-1; for(int k=0;k<pids;k++) if(pid[k] && (best<0 || pid_best[k]>pid_best[best])) best=k;
+      if(best>=0) {
+        out->top_gpu_pct=(float)pid_best[best];
+        wchar_t path[MAX_PATH]; DWORD size=MAX_PATH;
+        HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid[best]);
+        if(process && QueryFullProcessImageNameW(process,0,path,&size)) load_name(path,out->top_gpu,sizeof(out->top_gpu));
+        else {                                    // protected (dwm, csrss): its name from the Process counters
+          DWORD n; PDH_FMT_COUNTERVALUE_ITEM_W* ids=load_items(load_ids,&n);
+          snprintf(out->top_gpu,sizeof(out->top_gpu),"pid_%lu",(unsigned long)pid[best]);
+          for(DWORD i=0;ids && i<n;i++)
+            if((DWORD)ids[i].FmtValue.doubleValue==pid[best] && wcscmp(ids[i].szName,L"_Total") && wcscmp(ids[i].szName,L"Idle")) {
+              load_name(ids[i].szName,out->top_gpu,sizeof(out->top_gpu)); break;
+            }
+          free(ids);
+        }
+        if(process) CloseHandle(process);
+      }
+      free(items);
+    }
+  }
+  out->cost_ms=perf_now()-began;
+}
+#else
+static void load_open(void) {}
+static void load_close(void) {}
+static void load_sample(sys_load* out) { *out=(sys_load){.cpu=-1,.own_cpu=-1,.top_cpu_pct=-1,.gpu=-1,.top_gpu_pct=-1}; }
+#endif

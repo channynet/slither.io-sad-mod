@@ -30,3 +30,4 @@ int main(void) {
   puts("user settings file test passed");
   return 0;
 }
+#include "recording_disabled.h"

@@ -3,6 +3,7 @@
 #include "../user.h"
 #include "../network/server.h"
 #include "../network/callback.h"
+#include "game_record.h"
 death_review_state death_review={.last_frame=-1,.frame=-1};
 void death_review_reset(void) {
   death_review=(death_review_state){.last_frame=-1,.frame=-1};
@@ -19,7 +20,9 @@ bool death_review_begin(tenv* env) {
   save_user_settings(&env->usr->usrs);
   env->usr->gdata.restart_req=false;
   server_note_end("death scene freeze");
-  if(env->usr->gdata.connection) env->usr->gdata.connection->is_closing=true;
+  // While a game is being recorded the link stays open behind the frozen scene: the snakes the
+  // server still sends are recorded until it closes the link or the player goes on (R / Esc).
+  if(env->usr->gdata.connection && !game_record_active()) env->usr->gdata.connection->is_closing=true;
   return true;
 }
 void death_review_draw(tenv* env) {
@@ -27,13 +30,13 @@ void death_review_draw(tenv* env) {
   igPushFont(font,font->LegacySize);
   igSetNextWindowPos((ImVec2){env->ctx->size[0]*.5f,20},ImGuiCond_Always,(ImVec2){.5f,0});
   igSetNextWindowBgAlpha(.85f);
-  igBegin("사망 장면",NULL,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings);
-  igTextUnformatted("사망 장면 정지",NULL);
-  igTextDisabled("사망 알림 직전 마지막 게임 화면입니다.");
-  igTextDisabled("서버의 정확한 충돌 판정을 재현하는 화면은 아닙니다.");
-  if(igButton("다시 시작 · R",(ImVec2){0})) death_review.action=1;
+  igBegin("Death review",NULL,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings);
+  igTextUnformatted("Freeze on death",NULL);
+  igTextDisabled("Last game frame before the death notification.");
+  igTextDisabled("This view does not reproduce the server's exact collision decision.");
+  if(igButton("Restart · R",(ImVec2){0})) death_review.action=1;
   igSameLine(0,12);
-  if(igButton("메뉴로 · Esc",(ImVec2){0})) death_review.action=2;
+  if(igButton("Menu · Esc",(ImVec2){0})) death_review.action=2;
   if(!igGetIO_Nil()->WantTextInput) {
     if(tkeyboard_key_pressed(env->kb,GLFW_KEY_R)) death_review.action=1;
     if(tkeyboard_key_pressed(env->kb,GLFW_KEY_ESCAPE)) death_review.action=2;
@@ -42,7 +45,11 @@ void death_review_draw(tenv* env) {
 }
 void death_review_finish(tenv* env) {
   game_data* game=&env->usr->gdata;
-  if(!death_review.frozen || !death_review.action || game->connection) return;
+  if(!death_review.frozen || !death_review.action) return;
+  if(game->connection) {                    // still recording after the death: close first, go on next frame
+    if(!game->connection->is_closing) { server_note_closed_here(); game->connection->is_closing=true; }
+    return;
+  }
   int action=death_review.action;
   // All in-flight UI frames can sample the held image. Drain them before reuse.
   vkDeviceWaitIdle(env->ctx->device);

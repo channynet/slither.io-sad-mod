@@ -1,3 +1,4 @@
+#include "tooltips.h"
 #include "skin_editor.h"
 #include "personal_tag.h"
 #include "ntl_tags_ui.h"
@@ -30,7 +31,7 @@ static void random_skin(tenv* env) {
   uint32_t seed=(uint32_t)(glfwGetTime()*1000000)^(uint32_t)time(NULL)^(++serial*0x9e3779b9u);
   generated_skin result;
   if(!skin_generator_make(seed,&result)) {
-    toast_show("랜덤 스킨을 생성하지 못했습니다. 기존 스킨을 유지합니다.",1,.5f,.3f,5);
+    toast_show("Could not generate a random skin. Keeping your current skin.",1,.5f,.3f,5);
     return;
   }
   strcpy(env->usr->usrs.skin_code,result.code);
@@ -53,42 +54,42 @@ static skin_design capture_skin(tenv* env) {
 }
 void ui_skin_editor_init(tenv* env) {
   (void)env;
-  if(!skin_library_load(&saved_skins,"saved-skins.json")) snprintf(skin_save_status,sizeof(skin_save_status),"스킨 목록을 읽지 못했습니다. 기존 파일은 보존했습니다.");
+  if(!skin_library_load(&saved_skins,"saved-skins.json")) snprintf(skin_save_status,sizeof(skin_save_status),"Could not read the skin list. The existing file was preserved.");
 }
 void ui_skin_remember(tenv* env) {
   skin_design d=capture_skin(env);
   selected_skin=skin_library_remember(&saved_skins,"saved-skins.json",&d);
-  snprintf(skin_save_status,sizeof(skin_save_status),selected_skin>=0?"사용한 스킨을 목록에 자동 저장했습니다.":"스킨 목록 저장 실패: 파일 권한 또는 목록 한도(128개)를 확인하세요.");
+  snprintf(skin_save_status,sizeof(skin_save_status),selected_skin>=0?"Skin saved automatically to the list.":"Could not save skin. Check file permissions or the 128-item limit.");
   if(selected_skin<0) toast_show(skin_save_status,1,.5f,.3f,6);
   save_user_settings(&env->usr->usrs);
   native_preferences_tick(&env->usr->usrs,true);
 }
 static void saved_skin_controls(tenv* env,float width) {
-  char label[80];snprintf(label,sizeof(label),"저장된 스킨 · %d개",saved_skins.count);
+  char label[80];snprintf(label,sizeof(label),"Saved skins · %d",saved_skins.count);
   igSetCursorPos((ImVec2){24,16});igSetNextItemWidth(fmaxf(100,width-16));
   if(igBeginCombo("##saved_skins",label,0)) {
-    if(!saved_skins.count) igTextDisabled("스킨을 적용하거나 게임에 접속하면 자동 보관됩니다.");
+    if(!saved_skins.count) igTextDisabled("Skins are saved automatically when applied or when joining a game.");
     for(int i=0;i<saved_skins.count;i++) {
       skin_design* d=&saved_skins.items[i];
-      snprintf(label,sizeof(label),"스킨 %03d · %s%s",i+1,special_skin_selected(d->fire,d->special_skin)?special_skin_name(special_skin_selected(d->fire,d->special_skin)):"",d->gradient?" · 그라데이션":"");
+      snprintf(label,sizeof(label),"Skin %03d · %s%s",i+1,special_skin_selected(d->fire,d->special_skin)?special_skin_name(special_skin_selected(d->fire,d->special_skin)):"",d->gradient?" · Gradient":"");
       if(igSelectable_Bool(label,selected_skin==i,0,(ImVec2){0})) {
-        if(!personal_images_restore(d->images)) { snprintf(skin_save_status,sizeof(skin_save_status),"보관 스킨의 태그·장식 이미지를 찾지 못했습니다."); continue; }
+        if(!personal_images_restore(d->images)) { snprintf(skin_save_status,sizeof(skin_save_status),"Could not find this saved skin's tag or cosmetic images."); continue; }
         user_settings* u=&env->usr->usrs;strcpy(u->skin_code,d->code);u->custom_skin=d->custom;
         u->default_skin=d->default_skin<NUM_DEFAULT_SKINS?d->default_skin:0;
         u->accessory=d->accessory<NUM_ACCESSORIES?d->accessory:NO_ACCESSORY;
-        native_prefs.special_skin=d->special_skin;native_prefs.fire_skin=d->fire;native_prefs.fire_strength=d->fire_strength;
+        native_prefs.special_skin=special_skin_selected(d->fire,d->special_skin);native_prefs.fire_skin=native_prefs.special_skin==SPECIAL_FIRE;native_prefs.fire_strength=d->fire_strength;
         native_prefs.gradient_enabled=d->gradient;native_prefs.gradient_count=d->gradient_count;
         memcpy(native_prefs.gradient_colors,d->colors,sizeof(d->colors));
         native_prefs.face_smile=d->smile;native_prefs.face_claws=d->claws;
         ntl_tag_prefs.mode=d->tag_mode;ntl_tag_prefs.tag=d->tag_id;ntl_tag_prefs.local_only=d->local_tag;
         ntl_tag_prefs.look=ntl_tag_look_clamp((ntl_tag_look){d->look[0],d->look[1],d->look[2],d->look[3]});
         ntl_tag_settings_save("ntl-tags.json");save_user_settings(u);native_preferences_tick(u,true);
-        selected_skin=i;snprintf(skin_save_status,sizeof(skin_save_status),"보관한 스킨을 적용했습니다.");
+        selected_skin=i;snprintf(skin_save_status,sizeof(skin_save_status),"Saved skin applied.");
       }
     }
     igEndCombo();
   }
-  if(igIsItemHovered(0)) igSetTooltip("%s",skin_save_status[0]?skin_save_status:"스킨·태그·장식·불꽃·그라데이션을 함께 보관합니다.");
+  if(igIsItemHovered(0)) ui_set_tooltip("%s",skin_save_status[0]?skin_save_status:"Stores skin, tags, cosmetics, fire and gradient together.");
 }
 
 void ui_skin_editor(tenv* env) {
@@ -225,7 +226,7 @@ void ui_skin_editor(tenv* env) {
   }
 
   int special=special_skin_selected(native_prefs.fire_skin,native_prefs.special_skin);
-  if(special) {
+  if(special && !native_prefs.no_mod_visuals) {
     float px[256],py[256],pa[256]; uint8_t visible[256];
     for(int k=0;k<preview_total;k++) {
       bool top=k<preview_half;
@@ -236,6 +237,7 @@ void ui_skin_editor(tenv* env) {
     }
     fire_body body={px,py,pa,visible,preview_total,scale*.4f,0,0,1,0,0,1,native_prefs.fire_strength};
     special_skin_effects(usr->r->bstb,usr->r->bsta,&body,special,skin_effect_time);
+
   }
   float ssc = scale / 29;
   float ed = 6 * ssc;   // o->ed
@@ -250,7 +252,7 @@ void ui_skin_editor(tenv* env) {
   float ex = ed;
   float ey = -esp - .5;
 
-  if(!head_face_available(native_prefs.face_smile,native_prefs.face_claws)) {
+  if(native_prefs.no_mod_visuals || !head_face_available(native_prefs.face_smile,native_prefs.face_claws)) {
     bp_renderer_push(
         usr->r->bpr,
         &(bp_instance){{((last_bp_pos[0] + scale / 2) + ex) - iris_r,
@@ -298,7 +300,7 @@ void ui_skin_editor(tenv* env) {
     head_rgb[0]=gdata->cg_colors[head_cg].r; head_rgb[1]=gdata->cg_colors[head_cg].g; head_rgb[2]=gdata->cg_colors[head_cg].b;
   }
   head_face_draw(last_bp_pos[0]+scale/2,last_bp_pos[1]+scale/2,ssc,1,0,1,
-                 native_prefs.face_smile,native_prefs.face_claws,2,0,head_rgb);
+                 native_prefs.face_smile && !native_prefs.no_mod_visuals,native_prefs.face_claws && !native_prefs.no_mod_visuals,2,0,head_rgb);
   if (usrs->accessory < NUM_ACCESSORIES) {
     accessory_data* acc = gdata->accessories + usrs->accessory;
     ex = acc->of * ed;
@@ -356,13 +358,13 @@ void ui_skin_editor(tenv* env) {
                (ImVec2){(controls_width-style->ItemSpacing.x)*.5f}))
     usrs->custom_skin = !usrs->custom_skin;
   igSameLine(0,-1);
-  if(igButton("랜덤 스킨",(ImVec2){(controls_width-style->ItemSpacing.x)*.5f})) random_skin(env);
+  if(igButton("Random skin",(ImVec2){(controls_width-style->ItemSpacing.x)*.5f})) random_skin(env);
   if(igIsItemHovered(0)) {
     igBeginTooltip();igPushTextWrapPos(igGetFontSize()*24);
-    igTextUnformatted("주제어와 배색 규칙 14개의 적용 여부를 무작위로 정해 250글자 스킨을 만듭니다. 불꽃·그라데이션을 끄고 생성한 몸 색상을 표시합니다. OK를 누르면 보관합니다.",NULL);
+    igTextUnformatted("Generate a 250-character skin from a random theme and 14 optional color rules. Disables fire and gradients to show the generated colors. Press OK to save it.",NULL);
     if(last_generated.topic[0]) {
-      igSeparator();igTextWrapped("주제어: %s",last_generated.topic);
-      igTextWrapped("적용 규칙:\n%s",last_generated.theories[0]?last_generated.theories:"추가 규칙 없음");
+      igSeparator();igTextWrapped("Theme: %s",last_generated.topic);
+      igTextWrapped("Applied rules:\n%s",last_generated.theories[0]?last_generated.theories:"No additional rules");
     }
     igPopTextWrapPos();igEndTooltip();
   }

@@ -1,4 +1,8 @@
+#include "../game/replay_appearance.h"
+#include "../game/native_preferences.h"
 #include "callback.h"
+#include "../game/video_export.h"
+#include "../game/replay_bar.h"
 #include <stdarg.h>
 #include "../platform/compat.h"
 #include "server.h"
@@ -10,6 +14,7 @@
 #include "../game/perf_trace.h"
 #include "../game/death_review.h"
 #include "../game/duel_board.h"
+#include "../game/game_record.h"
 
 #include "../game/food.h"
 #include "../game/snake.h"
@@ -33,21 +38,80 @@ void snl(game_data* gdata, snake* o) {
 static char last_error[160];
 static char end_reason[120];
 static double opened_at;
+// Why the server dropped us is never said; these tell a kick (close frame), a silent drop
+// (data stopped long before) and a fast reconnect apart in session-log.txt.
+static double last_data_at, last_end_at, reconnect_gap = -1;   // gap -1: first connection
+static int close_code;                 // -1: no close frame, 0: close frame without a code
+// Our snake's death (0: alive): the link is kept after it so the recording goes on (see the
+// death scene freeze); the log says how long it lasted and who closed it.
+static double died_at;
+static bool closed_here;
+// The last packets each way and how TCP ended, written under a link the server dropped so the
+// next drop shows whether it followed something we sent or came out of nowhere.
+#define TRAIL 20
+typedef struct { double at; uint8_t type; uint16_t len; } trail_item;
+static trail_item trail_in[TRAIL], trail_out[TRAIL];
+static unsigned trail_in_n, trail_out_n;
+static size_t unsent_at_close;
+static void trail_put(trail_item* t,unsigned* n,uint8_t type,size_t len) {
+  t[*n%TRAIL]=(trail_item){perf_now(),type,len>65535?65535:(uint16_t)len}; (*n)++;
+}
+static void sent_hook(struct mg_connection* c,const void* buf,size_t len) {
+  tuser_data* usr=((tenv*)c->fn_data)->usr;
+  if(len && usr->gdata.connection==c) trail_put(trail_out,&trail_out_n,*(const uint8_t*)buf,len);
+}
+static void trail_write(FILE* f,const char* name,const trail_item* t,unsigned n,double now) {
+  fprintf(f," %s:",name);
+  if(!n) { fprintf(f," none"); return; }
+  for(unsigned i=n>TRAIL?n-TRAIL:0;i<n;i++) {
+    const trail_item* x=&t[i%TRAIL];
+    if(x->type>32 && x->type<127) fprintf(f," %c",x->type); else fprintf(f," #%u",x->type);
+    fprintf(f,"/%u@-%.2fs",x->len,(now-x->at)/1000.0);
+  }
+}
+void server_note_death(void) { if(died_at<=0) died_at=perf_now(); }
+void server_note_closed_here(void) { closed_here=true; }
 void server_note_end(const char* format, ...) {
   if(end_reason[0]) return;
   va_list args; va_start(args,format); vsnprintf(end_reason,sizeof(end_reason),format,args); va_end(args);
 }
-static void log_session_end(tenv* env,bool playing) {
+static void log_session_end(tenv* env,struct mg_connection* c,bool playing) {
   WIN32_FILE_ATTRIBUTE_DATA info;
   if(GetFileAttributesExA("session-log.txt",GetFileExInfoStandard,&info) && info.nFileSizeLow>512*1024)
     MoveFileExA("session-log.txt","session-log.previous.txt",MOVEFILE_REPLACE_EXISTING);
   FILE* f=fopen("session-log.txt","ab"); if(!f) return;
   SYSTEMTIME now; GetLocalTime(&now);
-  fprintf(f,"%04d-%02d-%02d %02d:%02d:%02d %s #%u %s %.1fs score %d: %s\n",now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond,
+  double t=perf_now();
+  char frame[32];
+  if(close_code<0) snprintf(frame,sizeof(frame),"none"); else snprintf(frame,sizeof(frame),"code %d",close_code);
+  char data[32];
+  if(last_data_at>0) snprintf(data,sizeof(data),"%.1fs ago",(t-last_data_at)/1000.0); else snprintf(data,sizeof(data),"never");
+  char gap[32];
+  if(reconnect_gap<0) snprintf(gap,sizeof(gap),"first"); else snprintf(gap,sizeof(gap),"%.1fs",reconnect_gap);
+  char after[64]="";
+  if(died_at>0) snprintf(after,sizeof(after),"; after death %.1fs, closed %s",(t-died_at)/1000.0,closed_here?"here":"by the server");
+  // EOF says the peer closed TCP; it does not establish why it closed.
+  char tcp[48];
+  if(!c->io_end) snprintf(tcp,sizeof(tcp),"open");
+  else if(c->io_end==2) snprintf(tcp,sizeof(tcp),"send error %d",c->io_end_err);
+  else if(c->io_end_err==0) snprintf(tcp,sizeof(tcp),"FIN");
+  else if(c->io_end_err==10054) snprintf(tcp,sizeof(tcp),"reset");
+  else snprintf(tcp,sizeof(tcp),"recv error %d",c->io_end_err);
+  char sent[32];
+  if(trail_out_n) snprintf(sent,sizeof(sent),"%.2fs ago",(t-trail_out[(trail_out_n-1)%TRAIL].at)/1000.0); else snprintf(sent,sizeof(sent),"never");
+  fprintf(f,"%04d-%02d-%02d %02d:%02d:%02d %s #%u %s %.1fs score %d: %s [close frame %s; last data %s; reconnect gap %s%s; tcp %s; last sent %s; unsent %zuB]\n",now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond,
           env->usr->usrs.ipv4,(unsigned)env->usr->gdata.network_session,playing?"playing":"connecting",
-          opened_at>0?(perf_now()-opened_at)/1000.0:0.0,env->usr->gdata.data.score,end_reason[0]?end_reason:"closed by the server");
+          opened_at>0?(t-opened_at)/1000.0:0.0,env->usr->gdata.data.score,end_reason[0]?end_reason:"closed by the server",
+          frame,data,gap,after,tcp,sent,unsent_at_close);
+  if(!end_reason[0] && died_at<=0) {
+    fprintf(f,"   last packets");
+    trail_write(f,"in",trail_in,trail_in_n,t);
+    fprintf(f," |");
+    trail_write(f,"out",trail_out,trail_out_n,t);
+    fprintf(f,"\n");
+  }
   fclose(f);
-  end_reason[0]=0; opened_at=0;
+  end_reason[0]=0; opened_at=0; last_end_at=t; died_at=0; closed_here=false;
 }
 const char* server_last_error(void) { return last_error; }
 void server_clear_error(void) { last_error[0]=0; }
@@ -55,62 +119,7 @@ void server_set_error(const char* format, ...) {
   va_list args; va_start(args,format); vsnprintf(last_error,sizeof(last_error),format,args); va_end(args);
 }
 
-void decode_secret(const uint8_t* packet, size_t packet_len, uint8_t* result) {
-  uint8_t string[92] = {0};
-  int string_idx = 0;
-  int a, b, c = 23, d = 0, e = 0, f = 1;
-
-  while (f < 184 && f < packet_len) {
-    b = packet[f];
-    f++;
-
-    if (b <= 96) b += 32;
-    b = (b - 97 - c) % 26;
-    if (b < 0) b += 26;
-
-    d *= 16;
-    d += b;
-    c += 17;
-
-    if (e == 1) {
-      string[string_idx++] = d;
-      e = 0;
-      d = 0;
-    } else {
-      e++;
-    }
-  }
-
-  uint8_t secret_1[27] = {0};
-  int idx = 0;
-  for (int i = 0; i < 92; i++) {
-    if ((i >= 9 && i <= 13) || (i >= 20 && i <= 41)) {
-      secret_1[idx++] = string[i];
-    }
-  }
-
-  int b2 = 0;
-  for (int i = 0; i < 27; i++) {
-    int d2 = 65;
-    a = secret_1[i];
-
-    if (a >= 97) {
-      d2 += 32;
-      a -= 32;
-    }
-
-    a -= 65;
-
-    if (i == 0) {
-      b2 = 3 + a;
-    }
-
-    int e2 = (a + b2) % 26;
-    b2 += 2 + a;
-
-    result[i] = e2 + d2;
-  }
-}
+#include "server_handshake.h"
 
 uint8_t* get_skin_compressed(tuser_data* usr) {
   user_settings* usrs = &usr->usrs;
@@ -127,7 +136,11 @@ uint8_t* get_skin_compressed(tuser_data* usr) {
 }
 
 void got_packet(tenv* env, uint8_t* a, int a_len) {
-  if (a_len < 1 || death_review.frozen) return;
+  if (a_len < 1) return;
+  trail_put(trail_in, &trail_in_n, a[0], (size_t)a_len);
+  // Frozen on our death: the other snakes are still recorded while the server sends them; our
+  // own end (game over, kill count) was already taken.
+  if (death_review.frozen && (!game_record_active() || a[0] == 'v' || a[0] == 'k')) return;
   tuser_data* usr = env->usr;
   tcontext* ctx = env->ctx;
   user_settings* usrs = &usr->usrs;
@@ -282,6 +295,11 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       m += 3;
       int dir = a[m] - 48;
       m++;
+      // Private replay server: 3/4 = full pose (4: no observed head); 5/6 = the same with the
+      // body width given in the length-fraction field instead of by the point count.
+      o.replay_pose = dir >= 3 && dir <= 6;
+      o.replay_headless = dir == 4 || dir == 6;
+      bool replay_scaled = dir == 5 || dir == 6;
       float wang =
           (a[m] << 16 | a[m + 1] << 8 | a[m + 2]) * 2 * PI / 16777215.0f;
       m += 3;
@@ -289,6 +307,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       m += 2;
       float fam = (a[m] << 16 | a[m + 1] << 8 | a[m + 2]) / 16777215.0f;
       m += 3;
+      float replay_sc = 1 + fam * 5;
+      if (replay_scaled) fam = 0;
       int cv = a[m];
       m++;
       float snx = (a[m] << 16 | a[m + 1] << 8 | a[m + 2]) / 5.0f;
@@ -304,6 +324,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       int skl = a[m];
       m++;
       if(skl>alen-m) return;
+      const uint8_t* skin_sent = a + m;
       target_identity(o.target_key,id,cv,a+m,skl,gdata->default_skins);
       // NTL tags ride in the skin code's header; an NTL skin code may stand for an official skin.
       o.ntl_tag = ntl_tag_from_skin_header(a + m, skl);
@@ -409,13 +430,20 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
         if (pts[0].dying) o.sct--;
       };
 
+      // Previewing: our snake comes back (the preview moved to before its recorded death).
+      bool reclaim = !gdata->data.dead && gdata->data.lost_own_id >= 0 && id == gdata->data.lost_own_id;
+      if (reclaim) {
+        gdata->data.snake_id = id;
+        gdata->data.follow_view = true;
+        gdata->data.lost_own_id = -1;
+      }
       if (gdata->data.dead) {
         // player snake:
         usr->r->global.lview[0] = gdata->data.lview_xx;
         usr->r->global.lview[1] = gdata->data.lview_yy;
 
         gdata->data.snake_id = id;
-        gdata->data.spawned_ms = glfwGetTime() * 1000.0;
+        gdata->data.spawned_ms = game_time() * 1000.0;
         gdata->data.dead = false;
         gdata->data.follow_view = true;
 
@@ -435,12 +463,13 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
         if (gdata->data.protocol_version < MIN_PROTOCOL_VERSION ||
             gdata->data.protocol_version > PROTOCOL_VERSION) {
           printf("Protocol version %d is not supported.\n", gdata->data.protocol_version);
-          snprintf(last_error,sizeof(last_error),"이 서버의 프로토콜 %d은(는) 지원하지 않습니다 (지원: %d~%d).",
+          snprintf(last_error,sizeof(last_error),"Server protocol %d is unsupported (supported: %d to %d).",
                    gdata->data.protocol_version,MIN_PROTOCOL_VERSION,PROTOCOL_VERSION);
           server_note_end("unsupported protocol %d",gdata->data.protocol_version);
           c->is_closing = true;
         }
         glfwSetTime(0);
+        if (game_record_public_address(usrs->ipv4)) { appearance_record(NULL); game_record_begin(gdata, usrs->ipv4); appearance_record(usrs); }
       }
 
       o.accessory = accessory;
@@ -450,6 +479,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       o.ntl_id = id;
       static uint64_t next_generation;
       o.generation=++next_generation;
+      snake* previous = NULL;
       // A server may send a snake again with the same id (a practice server resizing the
       // player's snake at once). The new body replaces the old one in its place in the list
       // (the player's own snake is the last one), so the player's snake stays the player's.
@@ -459,11 +489,14 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
         if (e->id != id || e->dead) continue;
         o.generation = e->generation;
         o.alive_amt = e->alive_amt;               // no fade-in: it is the same snake
+        previous = e;
         tdarray_push(&gdata->data.pts_dp, &e->pts);
         tdarray_push(&gdata->data.gptz_dp, &e->gptz);
         replace_at = i;
         break;
       }
+      // A replayed video body appears as the video shows it: no fade-in.
+      if (!previous && o.replay_pose) o.alive_amt = 1;
       o.xx = snx;
       o.yy = sny;
       o.cv = cv % NUM_DEFAULT_SKINS;
@@ -482,6 +515,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       if (o.spang > 1) o.spang = 1;
       o.fam = fam;
       o.sc = fminf(6, 1 + (o.sct - 2) / 106.0f);
+      if (replay_scaled) o.sc = fminf(6, fmaxf(.3f, replay_sc));
       o.scang = .13 + .87 * powf((7 - o.sc) / 6.0f, 2);
       o.ssp = gdata->data.nsp1 + gdata->data.nsp2 * o.sc;
       o.fsp = o.ssp + .1;
@@ -489,9 +523,18 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       float mwsep = GD_NSEP / 1;
       if (o.wsep < mwsep) o.wsep = mwsep;
       o.sep = o.wsep;
+      if (previous) snake_keep_replay_face(&o, previous);
+      if (previous && previous->server_eye) {   // the same snake sent again: its pupils stay put
+        o.server_eye = true;
+        o.eang = previous->eang;
+        o.rex = previous->rex;
+        o.rey = previous->rey;
+      }
       snl(gdata, &o);
       if (replace_at >= 0) gdata->data.snakes[replace_at] = o;
+      else if (reclaim) tdarray_push(&gdata->data.snakes, &o);   // our own snake is the last one
       else tdarray_insert(&gdata->data.snakes, 0, &o);
+      game_record_add(&o, id == gdata->data.snake_id, skin_sent, skl);
     } else {
       bool is_kill = a[m] == 1;
       m++;
@@ -499,10 +542,21 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       for (int i = snakes_len - 1; i >= 0; i--) {
         snake* o = gdata->data.snakes + i;
         if (o->id == id) {
+          game_record_gone(gdata, o, is_kill);   // (our own death too: the recording goes on until the link closes)
           duel_snake_removed(gdata, o, is_kill);
-          // Preserve the last intact scene before the server removes our body.
-          if(id==gdata->data.snake_id) server_note_end("own snake removed by the server (kill=%d)",(int)is_kill);
-          if(is_kill && id==gdata->data.snake_id && death_review_begin(env)) return;
+          if (id == gdata->data.snake_id && gdata->data.replay_pick) {
+            // Previewing past our recorded death: the camera stays where we died (as in the game)
+            // until the preview moves back and our snake comes again.
+            gdata->data.lost_own_id = id;
+            gdata->data.follow_view = false;
+            gdata->data.view_xx = o->xx;
+            gdata->data.view_yy = o->yy;
+          } else if (id == gdata->data.snake_id) {
+            server_note_death();
+            // Preserve the last intact scene before the server removes our body.
+            server_note_end("own snake removed by the server (kill=%d)",(int)is_kill);
+            if(is_kill && death_review_begin(env)) return;
+          }
           if (o->id == gdata->data.snake_id) {
             o->id = gdata->data.snake_id = -1;
           } else
@@ -641,12 +695,51 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       }
       if (wang != -1) {
         o->wang = wang;
-        if (!is_my_snake) o->eang = wang;
+        if (!is_my_snake && !o->server_eye) o->eang = wang;
       }
       if (speed != -1) {
         o->sp = speed;
         o->spang = o->sp / gdata->data.spangdv;
         if (o->spang > 1) o->spang = 1;
+      }
+      game_record_turn(o);
+    }
+  } else if (cmd == '~' && !game_record_public_address(usrs->ipv4)) {
+    // Private replay server (slither-server game recordings) only:
+    //   '~' 'P' u8 mode    1: previewing a recording (a left click picks the snake to steer later),
+    //                      2: playing a stretch started from the preview's replay bar, 0: neither
+    //   '~' 'E' text       a word for the replay bar (why a stretch could not start, or what was moved)
+    //   '~' 'Y' u16 id u24 the pupils of snake id look this way (as recorded; our own included)
+    //   '~' 'F' u32 k      video mode: everything of frame k has been sent
+    //   '~' 'R' ...        previewing: where the recording is, for the replay bar (game/replay_bar.h)
+    if (alen >= 3 && a[1] == 'A') {
+      bool ok=appearance_receive(usrs,a+2,alen-2);
+      if(ok && (a[2]&2)) gdata->data.ms_zoom=gdata->data.gsc=native_start_zoom();
+      if((a[2]&2) && !ok) { const char* msg="Recorded display settings unavailable. Using current settings."; replay_bar_notice((const uint8_t*)msg,(int)strlen(msg)); }
+    }
+    else if (alen >= 8 && a[1] == 'L' && a[2] == 'l') {
+      // Recorded leaderboard: keep its own-row name even when playing another snake.
+      uint8_t mode = gdata->data.replay_mode;
+      gdata->data.replay_mode = mode ? mode : 2;
+      got_packet(env, a + 2, alen - 2);
+      gdata->data.replay_mode = mode;
+    }
+    else if (alen >= 6 && a[1] == 'F') video_export_marker((uint32_t)a[2] << 24 | a[3] << 16 | a[4] << 8 | a[5]);
+    else if (alen >= 16 && a[1] == 'R') replay_bar_state(a + 2, alen - 2);
+    else if (alen >= 3 && a[1] == 'P') {
+      gdata->data.replay_mode = a[2];
+      gdata->data.replay_pick = a[2] == 1;
+      if (!gdata->data.replay_pick) {
+        snake* me = get_snake(gdata, gdata->data.snake_id);
+        if (me) me->server_eye = false;
+      }
+    }
+    else if (alen >= 2 && a[1] == 'E') replay_bar_notice(a + 2, alen - 2);
+    else if (alen >= 7 && a[1] == 'Y') {
+      snake* o = get_snake(gdata, a[2] << 8 | a[3]);
+      if (o) {
+        o->eang = (a[4] << 16 | a[5] << 8 | a[6]) * 2 * PI / 16777215.0f;
+        o->server_eye = true;
       }
     }
   } else if (cmd == 'h') {
@@ -658,6 +751,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     if (o) {
       o->fam = fam;
       snl(gdata, o);
+      game_record_fam(o);
     }
   } else if (cmd == 'r') {
     int id = a[m] << 8 | a[m + 1];
@@ -683,6 +777,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
           break;
         }
       snl(gdata, o);
+      game_record_tail(o);
     }
   } else if (cmd == 'R') {
     int snakes_len = tdarray_length(gdata->data.snakes);
@@ -895,6 +990,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       float dchl = o->chl - ochl;
       o->xx = xx;
       o->yy = yy;
+      game_record_move(o, adding_only);
       k = o->fpos;
       for (int j = 0; j < GD_EEZ; j++) {
         o->fxs[k] -= dx * gdata->data.xfas[j];
@@ -927,7 +1023,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       }
     }
   } else if (cmd == 'p') {
-    if(!gdata->data.wfpr || !ping_received(&gdata->ping_tracker,glfwGetTime()*1000.0,&gdata->data.ping)) return;
+    if(!gdata->data.wfpr || !ping_received(&gdata->ping_tracker,game_time()*1000.0,&gdata->data.ping)) return;
     gdata->data.wfpr = false;
     gdata->data.pings[gdata->data.cping] = gdata->ping_tracker.last;
     perf_ping(gdata->data.pings[gdata->data.cping]);
@@ -1377,6 +1473,16 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     }
   } else if (cmd == 'l') {
     if(alen<6) return;
+    // Validate the whole board before recording or replacing the displayed rows.
+    int check = 6, rows = 0;
+    while (check < alen) {
+      if (check + 7 > alen || ++rows > 10) return;
+      int name_len = a[check + 6];
+      check += 7 + name_len;
+      if (check > alen) return;
+    }
+    game_record_board(gdata, a, alen);
+    memset(&gdata->data.lb, 0, sizeof(gdata->data.lb));
     gdata->data.gotlb = true;
 
     gdata->data.lb_pos = a[m];
@@ -1399,7 +1505,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       m++;
       int nl = a[m];
       m++;
-      if (gdata->data.lb_pos == pos) {
+      if (gdata->data.lb_pos == pos && !gdata->data.replay_mode) {
         memcpy(gdata->data.lb.entries[pos - 1].nickname, usrs->nickname, MAX_NICKNAME_LEN + 1);
       } else {
         char nk[MAX_NICKNAME_LEN + 1] = {0};
@@ -1419,18 +1525,23 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       int id = a[1] << 8 | a[2], count = a[3] << 16 | a[4] << 8 | a[5];
       if (id == gdata->data.snake_id && count != gdata->data.kills_reported) {
         int before = gdata->data.kills_reported;
-        bool baseline = before < 0 && (count == 0 || glfwGetTime() * 1000.0 - gdata->data.spawned_ms < 2000);
+        bool baseline = before < 0 && (count == 0 || game_time() * 1000.0 - gdata->data.spawned_ms < 2000);
         int rise = baseline ? 0 : before < 0 || count < before ? 1 : count - before;   // (a later notice is a kill even if its count went down)
         gdata->data.kills_reported = count;
-        if (rise > 0) { gdata->data.kills += rise; duel_kill_confirmed(); }
+        if (rise > 0) { gdata->data.kills += rise; duel_kill_confirmed(); game_record_kill(rise); }
       }
     } else {                                           // (no id: as before, one more)
       gdata->data.kills++;
       duel_kill_confirmed();
+      game_record_kill(1);
     }
   } else if (cmd == 'v') {
     server_note_end("game over packet from the server (v=%d)",dlen>0?(int)a[1]:-1);
     if(dlen<1 || a[1]!=2) duel_game_over(gdata);
+    snake* mine = get_snake(gdata, gdata->data.snake_id);
+    // Our death; the recording goes on with the snakes the server still sends, until the link closes.
+    if (mine && (dlen<1 || a[1]!=2)) game_record_gone(gdata, mine, true);
+    server_note_death();
     gdata->data.follow_view = false;
     gdata->data.lview_xx = gdata->data.view_xx;
     gdata->data.lview_yy = gdata->data.view_yy;
@@ -1457,13 +1568,15 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
 
   if (ev == MG_EV_OPEN) {
     end_reason[0]=0; opened_at=perf_now();
+    reconnect_gap=last_end_at>0?(opened_at-last_end_at)/1000.0:-1; last_data_at=0; close_code=-1;
+    trail_in_n=trail_out_n=0; unsent_at_close=0; c->ws_send_hook=sent_hook;
     if(!game_prepare_receive(c)) { server_note_end("could not allocate the receive buffer"); c->is_closing=true; }
     printf("Connection opened\n");
   } else if(ev==MG_EV_CONNECT) {
     gdata->prompt_ack=socket_prompt_ack((SOCKET)(uintptr_t)c->fd);
   } else if(ev==MG_EV_WRITE) {
     long bytes=*(long*)ev_data;
-    if(bytes>0) ping_written(&gdata->ping_tracker,glfwGetTime()*1000.0,(size_t)bytes);
+    if(bytes>0) ping_written(&gdata->ping_tracker,game_time()*1000.0,(size_t)bytes);
   } else if(ev==MG_EV_READ) {
     long bytes=*(long*)ev_data;
     if(bytes>0) perf_received((size_t)bytes);
@@ -1477,6 +1590,7 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
   } else if (ev == MG_EV_WS_MSG) {
     struct mg_ws_message* msg = (struct mg_ws_message*)ev_data;
     uint8_t* a = (uint8_t*)msg->data.buf;
+    last_data_at = perf_now();
     if (msg->data.len == 0) return;
     int m = 0;
     if (a[m] < 32) {
@@ -1501,15 +1615,23 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
       int len = msg->data.len - m;
       got_packet(env, a2, len);
     }
+  } else if (ev == MG_EV_WS_CTL) {
+    struct mg_ws_message* msg = (struct mg_ws_message*)ev_data;
+    if ((msg->flags & 15) == WEBSOCKET_OP_CLOSE && gdata->connection == c) {
+      const uint8_t* d = (const uint8_t*)msg->data.buf;
+      close_code = msg->data.len >= 2 ? (d[0] << 8 | d[1]) : 0;
+    }
   } else if (ev == MG_EV_ERROR) {
     printf("Connection error: %s, closing connection...\n", (char*)ev_data);
     server_note_end("socket error: %.80s",(char*)ev_data);
     // Only before the game starts: a socket error after playing is the normal end of a session.
-    if(!last_error[0] && gdata->conn!=CONNECTED) snprintf(last_error,sizeof(last_error),"서버에 연결하지 못했습니다: %.80s",(char*)ev_data);
+    if(!last_error[0] && gdata->conn!=CONNECTED) snprintf(last_error,sizeof(last_error),"Could not connect to server: %.80s",(char*)ev_data);
     c->is_closing = true;
   } else if (ev == MG_EV_CLOSE) {
+    // An obsolete connection must never terminate its replacement.
+    if(gdata->connection!=c) return;
     printf("Connection closed\n");
-    if(gdata->connection==c) log_session_end(env,gdata->conn==CONNECTED);
+    unsent_at_close=c->send.len; log_session_end(env,c,gdata->conn==CONNECTED); game_record_end(); appearance_restore(&usr->usrs);
     // A connection dropped for its slow path is replaced by server_poll, not reported as closed.
     if(!(server_path_retrying() && gdata->connection==c)) gdata->closed = true;
     if(gdata->connection==c) gdata->connection=NULL;

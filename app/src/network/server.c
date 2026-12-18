@@ -1,4 +1,5 @@
 #include "server.h"
+#include "../game/video_export.h"
 
 #include "../user.h"
 #include "callback.h"
@@ -42,7 +43,7 @@ static void open_connection(tenv* env) {
   char url[256] = {}, host[MAX_IPV4_LEN + 1] = {}, clean[MAX_IPV4_LEN + 1];
   if (!server_address_clean(usrs->ipv4, clean)) strcpy(clean, usrs->ipv4);
   if (!server_address_url(clean, "/slither", url, sizeof(url), host, sizeof(host), 2500)) {
-    server_set_error("서버 주소를 찾지 못했습니다: %.60s (주소가 바뀌었거나 인터넷 연결 문제)", clean);
+    server_set_error("Could not resolve server address: %.60s (address changed or network unavailable)", clean);
     gdata->connection = NULL;
     gdata->closed = true;
     return;
@@ -97,7 +98,7 @@ void server_poll(tenv* env) {
   if (access == ACCESS_BANNED) {
     access_waiting = path_retry = gdata->restart_req = false;
     death_review_reset();
-    server_set_error("관리자가 이 접속 IP 주소의 클라이언트 사용을 차단했습니다.");
+    server_set_error("The administrator has blocked client access from this IP address.");
     if (gdata->connection) gdata->connection->is_closing = true;
     if (gdata->curr_screen == PLAYING) {
       gdata->closed = true;
@@ -109,7 +110,7 @@ void server_poll(tenv* env) {
   if(gdata->network_polled_at && start>=gdata->network_polled_at)
     gdata->network_poll_gap=fmax(gdata->network_poll_gap,start-gdata->network_polled_at);
   gdata->network_polled_at=start;
-  gdata->data.ctm=(float)(glfwGetTime()*1000.0);
+  gdata->data.ctm=(float)(game_time()*1000.0);
   game_poll_network(&gdata->network_manager,&gdata->connection,&gdata->closed,perf_now,perf_backlog);
   // The slow connection has finished closing: open its replacement outside the socket callback.
   if(path_retry && !gdata->connection) { path_retry=false; open_connection(env); }
@@ -127,5 +128,6 @@ void server_destroy(tenv* env) {
   tuser_data* usr = env->usr;
   game_data* gdata = &usr->gdata;
 
+  if(gdata->connection && !gdata->connection->is_closing) server_note_end("client shutdown");
   mg_mgr_free(&gdata->network_manager);
 }

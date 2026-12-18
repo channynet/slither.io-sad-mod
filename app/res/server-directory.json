@@ -1,0 +1,21 @@
+{
+  "type": "success",
+  "source": "https://leaderboard.0x0efe.dev/table",
+  "note": "Reference addresses checked 2026-12-15. Availability, population and rankings are not live data.",
+  "dataList": [
+    {"ipv4":"45.76.102.107","po":444,"cc":"JP","contc":"AS","tz":"Asia/Tokyo"},
+    {"ipv4":"181.41.140.146","po":444,"cc":"JP","contc":"AS","tz":"Asia/Tokyo"},
+    {"ipv4":"181.41.140.170","po":444,"cc":"JP","contc":"AS","tz":"Asia/Tokyo"},
+    {"ipv4":"51.91.19.175","po":444,"cc":"FR","contc":"EU","tz":"Europe/Paris"},
+    {"ipv4":"57.129.37.42","po":443,"cc":"DE","contc":"EU","tz":"Europe/Berlin"},
+    {"ipv4":"57.129.37.42","po":444,"cc":"DE","contc":"EU","tz":"Europe/Berlin"},
+    {"ipv4":"135.125.74.229","po":444,"cc":"FR","contc":"EU","tz":"Europe/Paris"},
+    {"ipv4":"135.125.74.228","po":444,"cc":"FR","contc":"EU","tz":"Europe/Paris"},
+    {"ipv4":"92.222.100.202","po":444,"cc":"FR","contc":"EU","tz":"Europe/Paris"},
+    {"ipv4":"15.235.218.24","po":443,"cc":"SG","contc":"AS","tz":"Asia/Singapore"},
+    {"ipv4":"15.235.218.24","po":444,"cc":"SG","contc":"AS","tz":"Asia/Singapore"},
+    {"ipv4":"148.113.20.151","po":443,"cc":"IN","contc":"AS","tz":"Asia/Kolkata"},
+    {"ipv4":"139.84.170.60","po":444,"cc":"IN","contc":"AS","tz":"Asia/Kolkata"},
+    {"ipv4":"45.158.39.114","po":444,"cc":"BR","contc":"SA","tz":"America/Sao_Paulo"}
+  ]
+}

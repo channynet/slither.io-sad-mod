@@ -75,9 +75,23 @@ typedef struct snake {
 
   bool cusk;
   bool dead;
+  bool replay_pose;              // private server: body and head supplied together, no extrapolation
+  bool replay_headless;          // the video shows only this body, so do not invent eyes
+  bool server_eye;               // private replay server: eang (where the pupils look) comes from it alone
 
   body_part* pts;
   gpt* gptz;
 } snake;
+
+static inline void snake_keep_replay_face(snake* next, const snake* previous) {
+  if (!next->replay_pose || !previous->replay_pose) return;
+  next->rex = previous->rex;
+  next->rey = previous->rey;
+  next->ehang = previous->ehang;
+  next->wehang = previous->wehang;
+  next->edir = previous->edir;
+  next->sfr = previous->sfr;
+  next->iiv = previous->iiv;  // remaining visible must not trigger the on-screen eye-angle reset
+}
 
 #endif

@@ -4,6 +4,8 @@
 int main(void) {
   static duel_table t; int order[4];
   assert(duel_sorted(&t,order,4)==0);
+  duel_add(&t,"SnakeyRain.com",true);duel_add(&t,"SnakeyRain.com",false);
+  assert(t.count==0 && !duel_peek(&t,"SnakeyRain.com"));
   duel_add(&t,"ann",true); duel_add(&t,"bob",false); duel_add(&t,"ann",false); duel_add(&t,"",true);
   assert(t.count==3);
   assert(duel_peek(&t,"ann") && duel_peek(&t,"ann")->kills==1 && !duel_peek(&t,"zed") && t.count==3);

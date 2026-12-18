@@ -74,6 +74,7 @@ void tcontext_resize(tcontext* context, const ivec2 size, bool vsync);
 bool tcontext_begin(tcontext* context);
 void tcontext_clear(tcontext* context, const vec4 clear_color);
 void tcontext_end(tcontext* context);
+bool tcontext_capture_wait(tcontext* context);
 void tcontext_wait_idle(tcontext* context);
 void tcontext_destroy(tcontext* context);
 

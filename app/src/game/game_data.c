@@ -3,6 +3,7 @@
 #include "../user.h"
 #include "../network/server.h"
 #include "native_preferences.h"
+#include "replay_appearance.h"
 #include "death_review.h"
 #include "target_marker.h"
 #include "input.h"
@@ -53,6 +54,7 @@ void display_hotkeys(tuser_data* usr, float offset, font_size sz) {
   show_hot_key_str(usr,"Backspace x2",(vec3){1,1,0.7f},"Target selector",offset,sz);
   show_hot_key_str(usr,"J J",(vec3){1,1,0.7f},"Hide / show tags",offset,sz);
   show_hot_key_str(usr,"Ctrl+F4",(vec3){1,1,0.7f},"Freeze on death",offset,sz);
+  show_hot_key_str(usr,"F4",(vec3){1,1,0.7f},"Star latest recorded kill",offset,sz);
   show_hot_key_str(usr,". .",(vec3){1,1,0.7f},"Settings",offset,sz);
   show_hot_key_str(usr,"Ctrl+F5/6/7",(vec3){1,1,0.7f},"FPS / resolution / low FX",offset,sz);
 
@@ -581,6 +583,8 @@ void game_data_init(tenv* env) {
 }
 
 void game_data_reset(tenv* env) {
+  env->usr->gdata.data.threat_zoom=(threat_zoom_state){0};
+  appearance_restore(&env->usr->usrs);
   death_review_reset();
   target_marker_reset();
   tuser_data* usr = env->usr;
@@ -599,6 +603,9 @@ void game_data_reset(tenv* env) {
   gdata->data.fps_ltm = 0;
   gdata->data.dead = true;
   gdata->data.follow_view = false;
+  gdata->data.replay_pick = false;
+  gdata->data.lost_own_id = -1;
+  gdata->data.replay_mode = 0;
   gdata->data.mmgad = false;
   gdata->data.gotlb = false;
   gdata->data.lsxm = 0;

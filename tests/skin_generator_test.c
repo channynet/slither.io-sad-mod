@@ -19,6 +19,8 @@ int main(void) {
     assert(skin_generator_make(seed*2654435761u,&skin));
     assert(strlen(skin.code)==250 && strspn(skin.code,"1234567890-qwertyuiopasdfghjklzxcvbnm,")==250);
     assert(skin.topic[0] && strcmp(previous,skin.code));strcpy(previous,skin.code);
+    for(const unsigned char* p=(const unsigned char*)skin.topic;*p;p++) assert(*p<128);
+    for(const unsigned char* p=(const unsigned char*)skin.theories;*p;p++) assert(*p<128);
     if(seed==1) strcpy(first_topic,skin.topic);
     else if(strcmp(first_topic,skin.topic)) different_topics++;
     enabled|=skin.theory_mask;disabled|=~skin.theory_mask&16383;

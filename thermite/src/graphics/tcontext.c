@@ -665,8 +665,12 @@ static bool _tcontext_capture_record(tcontext* context, VkCommandBuffer cmd) {
 // The frame that copied the image has finished: hand the bytes over as they are (the channel
 // order is fixed by the saver thread, so the game thread only copies).
 static void _tcontext_capture_poll(tcontext* context) {
-  if (!context->capture_pending || context->capture_frame == context->current_frame) return;
-  VkResult done = vkGetFenceStatus(context->device, context->frames[context->capture_frame].wait_fence);
+  if (!context->capture_pending) return;
+  // Back in the slot that recorded the copy: tcontext_begin waited for that slot's fence before
+  // reusing it, so the copy is done (the fence now belongs to this frame; reading it here would
+  // wait for a frame that is not submitted yet, and could miss the copy forever).
+  VkResult done = context->capture_frame == context->current_frame
+      ? VK_SUCCESS : vkGetFenceStatus(context->device, context->frames[context->capture_frame].wait_fence);
   if (done == VK_NOT_READY) return;
   context->capture_pending = false;
   context->capture_failed = true;
@@ -738,6 +742,16 @@ void tcontext_end(tcontext* context) {
   }
 
   context->current_frame = (context->current_frame + 1) % context->fif;
+}
+
+// Video mode: right after tcontext_end, wait for the frame just submitted and hand its copy over
+// now (capture_ready), so every frame can be captured.
+bool tcontext_capture_wait(tcontext* context) {
+  if (!context->capture_pending) return context->capture_ready;
+  if (vkWaitForFences(context->device, 1, &context->frames[context->capture_frame].wait_fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    return false;
+  _tcontext_capture_poll(context);
+  return context->capture_ready;
 }
 
 void tcontext_wait_idle(tcontext* context) { vkQueueWaitIdle(context->queue); }

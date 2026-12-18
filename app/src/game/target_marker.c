@@ -166,9 +166,9 @@ void target_marker_draw(tenv* env) {
   igSetNextWindowBgAlpha(.7f);
   igBegin("##target_info",NULL,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);
   if(selecting) {
-    igTextUnformatted("타겟 선택 · 머리 위 숫자/문자 입력",NULL);
-    igTextDisabled("Esc 취소 · Delete 표적 해제");
-    if(!choice_count) igTextDisabled("화면 안에 선택할 상대가 없습니다.");
-  } else igText("표적: %s · Backspace 두 번으로 변경",selected_name);
+    igTextUnformatted("Select target · Type the number or letter above a head",NULL);
+    igTextDisabled("Esc cancels · Delete clears target");
+    if(!choice_count) igTextDisabled("No opponents are visible to select.");
+  } else igText("Target: %s · Double-press Backspace to change",selected_name);
   igEnd(); igPopFont();
 }

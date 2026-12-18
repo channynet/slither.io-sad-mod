@@ -23,6 +23,18 @@ float4 fs_main(vs_output input) {
   float2 sx = input.uv * global.viewport;
   float2 c = global.viewport * 0.5;
   float2 wp = (sx - c) / (global.zoom) + global.view;
+  if(global.no_mod_visuals>0.5) {
+    float2 pitch=float2(1.0,1.7320508);
+    float2 p=wp/48.0;
+    float2 a=(frac(p/pitch)-0.5)*pitch;
+    float2 b=(frac((p-pitch*0.5)/pitch)-0.5)*pitch;
+    float2 local=abs(dot(a,a)<dot(b,b)?a:b);
+    float edge=0.5-max(dot(local,float2(0.5,0.8660254)),local.x);
+    float aa=max(fwidth(edge),0.001);
+    float bevel=smoothstep(0.0,aa+0.025,edge);
+    float shade=lerp(0.035,0.085,bevel);
+    return float4(float3(shade*.90,shade*.97,shade)*global.bg_color,global.bg_opacity);
+  }
   // NTL Grid's interior line pitch: ~102.5 x 86.5 world units.
   // Only spacing is retained; no texture, bevel, rounded corner or tile shading.
   float2 cell = wp / (float2(102.5, 86.5) * max(global.bg_scale, 0.05));

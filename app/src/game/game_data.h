@@ -5,6 +5,7 @@
 
 #include "../external/mongoose.h"
 #include "snake.h"
+#include "threat_zoom.h"
 #include "food.h"
 #include "prey.h"
 #include "sbot.h"
@@ -113,6 +114,7 @@ typedef struct game_data {
     float fpy2;
     float ping_follow;
     float ms_zoom;
+    threat_zoom_state threat_zoom;
     float lkstm;
 
     double play_etm;
@@ -178,6 +180,9 @@ typedef struct game_data {
     bool wmd;
     bool dead;
     bool follow_view;
+    bool replay_pick;          // private replay server previewing a recording: a left click picks a snake to steer
+    uint8_t replay_mode;       // 1 recording preview, 2 play from preview, 3 direct recording play
+    int lost_own_id;           // previewing: our snake's id after the recording's death removed it (-1: none); it comes back with it
     bool mmgad;
     bool gotlb;
 

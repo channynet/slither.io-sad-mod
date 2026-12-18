@@ -30,7 +30,7 @@ void ntl_tags_online_merge(void) { merge_kept(); }
 #define NTL_TAGS_ONLINE_FLAGS WINHTTP_FLAG_SECURE
 #endif
 static volatile LONG fresh, started, failed_pictures;
-static char status[256] = "아직 받지 않음";
+static char status[256] = "Not downloaded yet";
 
 // The colour names NTL's lists use (CSS), as #rrggbb.
 static const struct { const char* name; const char* hex; } css[] = {
@@ -196,15 +196,15 @@ static DWORD WINAPI worker(void* unused) {
   CreateDirectoryA(NTL_TAGS_ONLINE_DIR, NULL);
   int pub = fetch_list("fstags", NTL_TAG_PUBLIC_FIRST + ntl_tags_bundled_public(), 1, false);
   int bought = fetch_list("cstags", 580, -1, true);   // (after: its pictures win where the ids meet)
-  if (bought == -2 && pub == -2) snprintf(status, sizeof status, "NTL에 연결하지 못함 (지난번에 받은 것 사용)");
+  if (bought == -2 && pub == -2) snprintf(status, sizeof status, "Could not connect to NTL (using cached data)");
   else {
     char a[48], b[48];
-    snprintf(a, sizeof a, bought >= 0 ? "비밀번호 태그 %d개 받음" : bought == -1 ? "비밀번호 태그 최신" : "비밀번호 태그 실패", bought);
-    snprintf(b, sizeof b, pub >= 0 ? "공개 태그 %d개 받음" : pub == -1 ? "공개 태그 최신" : "공개 태그 실패", pub);
+    snprintf(a, sizeof a, bought >= 0 ? "Downloaded %d password-protected tags" : bought == -1 ? "Password-protected tags are up to date" : "Failed to load password-protected tags", bought);
+    snprintf(b, sizeof b, pub >= 0 ? "Downloaded %d public tags" : pub == -1 ? "Public tags are up to date" : "Failed to load public tags", pub);
     snprintf(status, sizeof status, "%s · %s", a, b);
     if (failed_pictures) {
       size_t n = strlen(status);
-      snprintf(status + n, sizeof status - n, " · 그림 %ld개 못 읽음 (Windows WebP 코덱 없음?)", (long)failed_pictures);
+      snprintf(status + n, sizeof status - n, " · Could not decode %ld images (check Windows WebP codec)", (long)failed_pictures);
     }
   }
   FILE* note = fopen(NTL_TAGS_ONLINE_DIR "/status.txt", "wb");   // (what happened, for a look later)
@@ -216,7 +216,7 @@ static DWORD WINAPI worker(void* unused) {
 void ntl_tags_online_start(void) {
   merge_kept();
   if (InterlockedCompareExchange(&started, 1, 0) != 0) return;
-  snprintf(status, sizeof status, "NTL에서 받는 중");
+  snprintf(status, sizeof status, "Downloading from NTL");
   HANDLE t = CreateThread(NULL, 0, worker, NULL, 0, NULL);
   if (t) CloseHandle(t);
 }
@@ -225,5 +225,5 @@ const char* ntl_tags_online_status(void) { return status; }
 #else
 void ntl_tags_online_start(void) { merge_kept(); }
 bool ntl_tags_online_take(void) { return false; }
-const char* ntl_tags_online_status(void) { return "macOS에서는 받지 않음"; }
+const char* ntl_tags_online_status(void) { return "Downloads unavailable on macOS"; }
 #endif

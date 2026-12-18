@@ -1,10 +1,12 @@
 import modules.common;
+import modules.food_style;
 
 struct vs_input {
   [[vk::location(0)]] float2 pos;
   [[vk::location(1)]] float3 circ;
   [[vk::location(2)]] float4 color;
   [[vk::location(3)]] float flicker;
+  [[vk::location(4)]] float style;
 };
 
 struct vs_output {
@@ -12,6 +14,7 @@ struct vs_output {
   [[vk::location(0)]] float2 uv;
   [[vk::location(1)]] float4 color;
   [[vk::location(3)]] float flicker;
+  [[vk::location(4)]] float style;
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<Global> global;
@@ -30,11 +33,13 @@ vs_output vs_main(vs_input input) {
   output.uv = input.pos;
   output.color = input.color;
   output.flicker = input.flicker;
+  output.style = input.style;
 
   return output;
 }
 
 float4 fs_main(vs_output input) {
+  if(input.style>0.5) return styled_food(input.uv,input.color,input.flicker,input.style);
   float d = length(input.uv * 2 - 1);
   float p = length(float2(ddx(d), ddy(d)));
   float f = lerp(0.45, 0.5, input.flicker);

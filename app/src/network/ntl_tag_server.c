@@ -100,7 +100,7 @@ static void run_connection(HINTERNET session, const wish* first) {
   ws = WinHttpWebSocketCompleteUpgrade(request, 0);
   WinHttpCloseHandle(request); request = NULL;
   if (!ws || !send_text(ws, first->hello)) goto done;
-  set_status("연결됨");
+  set_status("Connected");
   reader_ws = ws; InterlockedExchange(&reader_done, 0);
   reader_thread = CreateThread(NULL, 0, reader, NULL, 0, NULL);
   if (!reader_thread) goto done;
@@ -136,8 +136,8 @@ static DWORD WINAPI worker(void* unused) {
     EnterCriticalSection(&S.lock);
     wish w = S.w;
     LeaveCriticalSection(&S.lock);
-    if (!w.want || !session) { set_status("꺼짐"); failures = 0; WaitForSingleObject(S.wake, 500); continue; }
-    set_status("연결 중");
+    if (!w.want || !session) { set_status("Off"); failures = 0; WaitForSingleObject(S.wake, 500); continue; }
+    set_status("Connecting");
     run_connection(session, &w);
     if (S.stop) break;
     EnterCriticalSection(&S.lock);
@@ -145,7 +145,7 @@ static DWORD WINAPI worker(void* unused) {
     LeaveCriticalSection(&S.lock);
     if (again) {                                  // dropped: wait a little longer each time
       failures++;
-      set_status("연결 안 됨 · 다시 시도");
+      set_status("Disconnected · Retrying");
       WaitForSingleObject(S.wake, failures < 5 ? 2000 * failures : 15000);
     } else failures = 0;
   }
@@ -157,7 +157,7 @@ static void start(void) {
   S.ready = true;
   InitializeCriticalSection(&S.lock);
   S.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-  snprintf(S.status, sizeof S.status, "꺼짐");
+  snprintf(S.status, sizeof S.status, "Off");
   S.thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
 }
 
@@ -207,7 +207,7 @@ void ntl_tag_server_destroy(void) {
 }
 const char* ntl_tag_server_status(void) {
   static char copy[64];
-  if (!S.ready) return "꺼짐";
+  if (!S.ready) return "Off";
   EnterCriticalSection(&S.lock); snprintf(copy, sizeof copy, "%s", S.status); LeaveCriticalSection(&S.lock);
   return copy;
 }
@@ -243,7 +243,7 @@ static DWORD WINAPI check_worker(void* unused) {
   bool ok = https(L"GET", path, NULL, reply, sizeof reply);
   for (char* p = reply; *p; p++) if ((unsigned char)*p < 32) *p = ' ';
   bool accepted = ok && !strcmp(reply, "ok");
-  snprintf(S.check_msg, sizeof S.check_msg, "%s", ok ? reply : "NTL 태그 서버에 연결하지 못했습니다");
+  snprintf(S.check_msg, sizeof S.check_msg, "%s", ok ? reply : "Could not connect to the NTL tag server");
   InterlockedExchange(&S.check_state, accepted ? 2 : 3);
   return 0;
 }
@@ -254,7 +254,7 @@ void ntl_tag_password_check(int id, const char* password) {
   S.check_id = id; ntl_tag_md5_hex(password, S.check_pass);
   InterlockedExchange(&S.check_state, 1);
   S.check_thread = CreateThread(NULL, 0, check_worker, NULL, 0, NULL);
-  if (!S.check_thread) { snprintf(S.check_msg, sizeof S.check_msg, "확인을 시작하지 못했습니다"); InterlockedExchange(&S.check_state, 3); }
+  if (!S.check_thread) { snprintf(S.check_msg, sizeof S.check_msg, "Could not start verification"); InterlockedExchange(&S.check_state, 3); }
 }
 int ntl_tag_password_result(char* msg, size_t cap) {
   LONG state = InterlockedCompareExchange(&S.check_state, 0, 0);
@@ -299,8 +299,8 @@ void ntl_tag_passwords_recheck(void) {
 // macOS: no NTL tag server (free tags still show: they come with the skin codes).
 void ntl_tag_server_tick(tenv* env) { (void)env; }
 void ntl_tag_server_destroy(void) {}
-const char* ntl_tag_server_status(void) { return "macOS에서는 지원하지 않음"; }
+const char* ntl_tag_server_status(void) { return "Unsupported on macOS"; }
 void ntl_tag_password_check(int id, const char* password) { (void)id; (void)password; }
-int ntl_tag_password_result(char* msg, size_t capacity) { if (msg && capacity) snprintf(msg, capacity, "macOS에서는 비밀번호 태그를 확인할 수 없습니다"); return 0; }
+int ntl_tag_password_result(char* msg, size_t capacity) { if (msg && capacity) snprintf(msg, capacity, "Password-protected tags cannot be verified on macOS"); return 0; }
 void ntl_tag_passwords_recheck(void) {}
 #endif

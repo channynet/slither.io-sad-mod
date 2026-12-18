@@ -41,7 +41,7 @@ jobs:
           clang "${flags[@]}" tests/fire_skin_test.c app/src/ui/fire_skin.c -o build/tests/fire_skin
           clang "${flags[@]}" tests/gradient_skin_test.c app/src/ui/skin_gradient.c app/src/ui/fire_skin.c -o build/tests/gradient_skin
           clang "${flags[@]}" tests/menu_background_test.c thermite/src/external/stb/stb_image.c thermite/src/external/stb/stb_image_write.c app/src/platform/compat.c -o build/tests/menu_background
-          clang "${flags[@]}" tests/native_preferences_test.c app/src/game/native_preferences.c app/src/game/user_settings.c app/src/external/mongoose.c app/src/platform/compat.c -o build/tests/native_preferences
+          clang "${flags[@]}" tests/native_preferences_test.c app/src/game/native_preferences.c app/src/game/user_settings.c app/src/game/replay_appearance.c app/src/external/mongoose.c app/src/platform/compat.c -o build/tests/native_preferences
           clang "${flags[@]}" tests/tag_share_test.c app/src/network/tag_share_proto.c app/src/external/mongoose.c -o build/tests/tag_share
           cd build/tests
           ./fire_skin

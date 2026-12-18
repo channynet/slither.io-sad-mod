@@ -11,8 +11,8 @@ static const char* slugs[2][10]={
   {"raven-wings","angel-wings","bat-wings","gold-crown","devil-horns","ice-horns","silver-antlers","laurel-wreath","cyber-fins","flame-wings"}
 };
 static const char* names[2][10]={
-  {"루비 하트","초승달","황금 별","푸른 불꽃","에메랄드 잎","얼음 결정","보라 보석","네잎클로버","태양 문양","은빛 깃털"},
-  {"검은 날개","천사 날개","박쥐 날개","황금 왕관","붉은 뿔","얼음 뿔","은빛 사슴뿔","월계관","네온 지느러미","불꽃 날개"}
+  {"Ruby heart","Crescent moon","Golden star","Blue flame","Emerald leaf","Ice crystal","Purple gem","Four-leaf clover","Sun emblem","Silver feather"},
+  {"Black wings","Angel wings","Bat wings","Golden crown","Red horns","Ice horns","Silver antlers","Laurel wreath","Neon fins","Flame wings"}
 };
 static const char* kind(const image_library* l) { return l->cosmetic?"cosmetic":"tag"; }
 static void catalog_path(const image_library* l,char* out,size_t n) { snprintf(out,n,"personal-%s-library.json",kind(l)); }

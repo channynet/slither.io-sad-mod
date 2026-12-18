@@ -12,6 +12,15 @@
 typedef struct { char name[DUEL_NAME]; int kills, deaths; uint64_t touched; } duel_entry;
 typedef struct { duel_entry entries[DUEL_MAX]; int count; int other_deaths; uint64_t clock; } duel_table;
 
+// A relative record, not a probability of winning. Fewer than three encounters is unknown.
+static inline void duel_risk_color(int kills,int deaths,float out[3]) {
+  float total=(float)kills+(float)deaths;
+  float balance=total>=3 ? ((float)deaths-(float)kills)/total : 0;
+  const float red[3]={1,.18f,.18f},green[3]={.18f,1,.3f};
+  const float* target=balance>0 ? red : green;
+  for(int c=0;c<3;c++) out[c]=.6f+fabsf(balance)*(target[c]-.6f);
+}
+
 static inline duel_entry* duel_find(duel_table* t,const char* name) {
   char key[DUEL_NAME]={0}; strncpy(key,name && name[0] ? name : "(no name)",DUEL_NAME-1);
   for(int i=0;i<t->count;i++) if(!strcmp(t->entries[i].name,key)) return t->entries+i;
@@ -35,6 +44,7 @@ static inline const duel_entry* duel_peek(const duel_table* t,const char* name) 
   return NULL;
 }
 static inline void duel_add(duel_table* t,const char* name,bool kill) {
+  if(name && !strcmp(name,"SnakeyRain.com")) return;
   duel_entry* e=duel_find(t,name);
   if(kill) e->kills++; else e->deaths++;
   e->touched=++t->clock;

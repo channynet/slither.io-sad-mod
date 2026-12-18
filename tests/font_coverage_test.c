@@ -29,9 +29,15 @@ int main(void) {
                       usr->imgui_data.mono_font[i], usr->imgui_data.mono_font_bold[i]};
     for (int j = 0; j < 4; j++) {
       ImFont* font = fonts[j];
+      const char* base_names[] = {"regular_regular.ttf", "regular_bold.ttf", "mono_regular.ttf", "mono_bold.ttf"};
+      assert(font->Sources.Size >= 2);
+      assert(strstr(font->Sources.Data[0]->Name, base_names[j]));
+      assert(!font->Sources.Data[0]->MergeMode);
+      assert(font->LegacySize == 20 + i * 4);
       igPushFont(font, font->LegacySize);
       ImFontBaked* baked = igGetFontBaked();
-      const ImWchar characters[] = {0xac00, 0xd55c, 0xae00, 0xc11c, 0xbc84, 'A', '9', 0xeaed};
+      const ImWchar characters[] = {0xac00, 0xd55c, 0xae00, 0xc11c, 0xbc84, 'A', '9', 0xeaed,
+                                   0x2605, 0x2606, 0x00b1, 0x00b7};
       for (size_t k = 0; k < sizeof(characters) / sizeof(*characters); k++) {
         ImFontGlyph* glyph = ImFontBaked_FindGlyphNoFallback(baked, characters[k]);
         if (!glyph) fprintf(stderr, "Missing U+%04x in font %d size %d\n", characters[k], j, i);

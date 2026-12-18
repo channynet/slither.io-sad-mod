@@ -1,4 +1,7 @@
+#include "tooltips.h"
 #include "ntl_tags_ui.h"
+#include "../game/video_export.h"
+#include "../game/native_preferences.h"
 #include "tag_image.h"
 #include "../user.h"
 #include "../rendering/texture.h"
@@ -72,6 +75,7 @@ static VkDescriptorSet picture_for(int id) {
   return 0;
 }
 void ntl_tags_preview(tenv* env,float x,float y,float scale) {
+  if(native_prefs.no_mod_visuals && env->usr->gdata.curr_screen!=TITLE_SCREEN) return;
   (void)env;
   if(ntl_tag_prefs.mode!=1) return;
   int id=ntl_tag_own_local(); const ntl_tag_def* d=ntl_tag_get(id);
@@ -243,11 +247,12 @@ static void draw_shared_image(tenv* env, snake* s, const share_entry* e, double 
                           x, y, (s->sc > 0 ? s->sc : 1) * gsc, s->ehang, trailing, swing, alpha * alpha, ntl_tag_look_for(false));
 }
 void ntl_tags_draw(tenv* env) {
+  if(native_prefs.no_mod_visuals && env->usr->gdata.curr_screen!=TITLE_SCREEN) return;
   game_data* g = &env->usr->gdata;
   if (!loaded || ntl_tags_hidden || g->curr_screen != PLAYING || g->conn != CONNECTED || !g->data.follow_view) return;
   ImDrawList* draw = igGetWindowDrawList();
   float cx = env->ctx->size[0] * .5f, cy = env->ctx->size[1] * .5f, gsc = g->data.gsc;
-  double now = glfwGetTime() * 1000;
+  double now = game_time() * 1000;
   int count = tdarray_length(g->data.snakes);
   for (int i = 0; i < count; i++) {
     snake* s = g->data.snakes + i;
@@ -305,7 +310,7 @@ void ntl_tags_draw(tenv* env) {
 }
 
 // ---- settings
-static void save(void) { if (!ntl_tag_settings_save(SETTINGS_PATH)) snprintf(message, sizeof message, "설정을 저장하지 못했습니다"); }
+static void save(void) { if (!ntl_tag_settings_save(SETTINGS_PATH)) snprintf(message, sizeof message, "Could not save settings"); }
 static bool thumbnail(int id, bool selected) {
   const ntl_tag_def* d = ntl_tag_get(id);
   if (!d) return false;
@@ -324,7 +329,7 @@ static bool thumbnail(int id, bool selected) {
     }
   } else clicked = igButton(label, (ImVec2){size.x + 8, size.y + 8});
   igPopStyleVar(1);
-  if (igIsItemHovered(0)) igSetTooltip("NTL 태그 %d%s", id, ntl_tag_needs_password(id) ? (ntl_tag_auth_for(id) ? " · 비밀번호 확인됨" : " · 비밀번호 없으면 내 화면·이 클라이언트 사용자에게만") : " · 무료");
+  if (igIsItemHovered(0)) ui_set_tooltip("NTL tag %d%s", id, ntl_tag_needs_password(id) ? (ntl_tag_auth_for(id) ? " · Password verified" : " · Without a password: local display and sharing clients only") : " · Free");
   return clicked;
 }
 static void grid(const int* ids, int n) {
@@ -339,9 +344,9 @@ static void grid(const int* ids, int n) {
     if (thumbnail(id, ntl_tag_prefs.tag == id || pick == id)) {
       if (!ntl_tag_needs_password(id) || ntl_tag_auth_for(id)) {
         ntl_tag_prefs.tag = id; ntl_tag_prefs.local_only = false; pick = -1; save();
-        snprintf(message, sizeof message, "태그 %d 선택 · %s", id,
-                 ntl_tag_is_free(id) ? "다른 사람에게는 다음 판(다시 접속)부터 보입니다" : "NTL 태그 서버로 다른 NTL 사용자에게 보입니다");
-      } else { pick = id; password[0] = 0; snprintf(message, sizeof message, "태그 %d: NTL에서 받은 비밀번호를 넣고 확인을 누르세요 (없으면 '비밀번호 없이 쓰기')", id); }
+        snprintf(message, sizeof message, "Tag %d selected · %s", id,
+                 ntl_tag_is_free(id) ? "Visible to others after reconnecting for the next game" : "Visible to other NTL users through the tag server");
+      } else { pick = id; password[0] = 0; snprintf(message, sizeof message, "Tag %d: enter the password from NTL, then verify. Otherwise select 'Use without password'.", id); }
     }
     shown++;
   }
@@ -356,23 +361,23 @@ static bool look_sliders(const char* id, ntl_tag_look* l) {
   igPushID_Str(id);
   *l = ntl_tag_look_clamp(*l);
   bool changed = false;
-  changed |= percent("태그 크기", &l->size, .25f, 3);
-  changed |= percent("줄 길이", &l->rope, .2f, 3);
-  changed |= percent("줄 굵기", &l->width, 0, 3);
-  changed |= percent("불투명도", &l->alpha, .1f, 1);
-  if (igSmallButton("기본값으로")) { *l = NTL_TAG_LOOK_DEFAULT; changed = true; }
+  changed |= percent("Tag size", &l->size, .25f, 3);
+  changed |= percent("Rope length", &l->rope, .2f, 3);
+  changed |= percent("Rope thickness", &l->width, 0, 3);
+  changed |= percent("Opacity", &l->alpha, .1f, 1);
+  if (igSmallButton("Reset defaults")) { *l = NTL_TAG_LOOK_DEFAULT; changed = true; }
   igPopID();
   return changed;
 }
 void ntl_tags_look_controls(void) {
   igPushID_Str("ntl-tag-look");
   bool changed = false;
-  igTextUnformatted("내 태그 (내 이미지 태그·NTL 태그)", NULL);
+  igTextUnformatted("My tags (image tags and NTL tags)", NULL);
   changed |= look_sliders("mine", &ntl_tag_prefs.look);
   igSpacing();
-  igTextUnformatted("다른 사람 태그 (NTL·공유 태그)", NULL);
+  igTextUnformatted("Other players' tags (NTL and shared tags)", NULL);
   changed |= look_sliders("others", &ntl_tag_prefs.look_other);
-  igTextDisabled("따로 저장됩니다 · 내 화면에서만 바뀜");
+  igTextDisabled("Saved separately · Local display only");
   if (changed) save();
   igPopID();
 }
@@ -380,61 +385,61 @@ void ntl_tags_controls(tenv* env) {
   (void)env;
   if (!loaded) return;
   igPushID_Str("ntl-tags");
-  igSeparatorText("머리 태그 고르기");
+  igSeparatorText("Head tag");
   int mode = ntl_tag_prefs.mode;
-  if (igRadioButton_IntPtr("내 이미지 태그", &mode, 0)) { ntl_tag_prefs.mode = 0; save(); }
+  if (igRadioButton_IntPtr("My image tag", &mode, 0)) { ntl_tag_prefs.mode = 0; save(); }
   igSameLine(0, 12);
-  if (igRadioButton_IntPtr("NTL 태그 (다른 사람에게도)", &mode, 1)) { ntl_tag_prefs.mode = 1; save(); }
-  if (igCheckbox("다른 사람의 NTL 태그 보기", &ntl_tag_prefs.show_others)) save();
-  igTextDisabled("NTL 태그 서버: %s", ntl_tag_server_status());
-  igTextDisabled("NTL 온라인 태그: %s", ntl_tags_online_status());
+  if (igRadioButton_IntPtr("NTL tag (visible to others)", &mode, 1)) { ntl_tag_prefs.mode = 1; save(); }
+  if (igCheckbox("Show other players' NTL tags", &ntl_tag_prefs.show_others)) save();
+  igTextDisabled("NTL tag server: %s", ntl_tag_server_status());
+  igTextDisabled("Online NTL tags: %s", ntl_tags_online_status());
   // players of this client: each other's tags through the relay (tools/tag-share-worker)
-  if (igCheckbox("이 클라이언트 사용자끼리 외형 공유", &ntl_tag_prefs.share)) save();
-  if (igIsItemHovered(0)) igSetTooltip("같은 게임 서버의 이 클라이언트 사용자에게 태그·코스메틱·불꽃·그라데이션을 공유합니다.\n양쪽 모두 외형 공유가 켜져 있어야 합니다. 구버전에는 새 효과가 표시되지 않습니다.");
+  if (igCheckbox("Share appearance with other clients", &ntl_tag_prefs.share)) save();
+  if (igIsItemHovered(0)) ui_set_tooltip("Share tags, cosmetics, fire and gradients with users of this client on the same game server.\nBoth users must enable sharing. Older versions may not display newer effects.");
   igSetNextItemWidth(260);
-  igInputTextWithHint("태그 공유 서버", "비우면 기본 공유 서버", ntl_tag_prefs.share_url, sizeof ntl_tag_prefs.share_url, 0, NULL, NULL);
+  igInputTextWithHint("Tag sharing server", "Leave empty for the default server", ntl_tag_prefs.share_url, sizeof ntl_tag_prefs.share_url, 0, NULL, NULL);
   if (igIsItemDeactivatedAfterEdit()) save();
-  igTextDisabled("태그 공유: %s", tag_share_status());
+  igTextDisabled("Tag sharing: %s", tag_share_status());
   // a password check's answer
   char answer[256];
   int result = ntl_tag_password_result(answer, sizeof answer);
   if (result == 2) {
     if (pick >= 0) ntl_tag_prefs.tag = pick;
     ntl_tag_prefs.local_only = false;
-    snprintf(message, sizeof message, "태그 %d 비밀번호 확인됨 · 착용", ntl_tag_prefs.tag); pick = -1; save();
-  } else if (result == 3) snprintf(message, sizeof message, "비밀번호를 받지 않았습니다: %s", answer);
+    snprintf(message, sizeof message, "Tag %d password verified · Equipped", ntl_tag_prefs.tag); pick = -1; save();
+  } else if (result == 3) snprintf(message, sizeof message, "Password not received: %s", answer);
   if (ntl_tag_prefs.mode == 1) {
     int own = ntl_tag_own(), local = ntl_tag_own_local();
-    if (own >= 0) igText("착용 중: NTL 태그 %d", own);
-    else if (local >= 0) igTextColored((ImVec4){1, .75f, .3f, 1}, "착용 중: NTL 태그 %d (비밀번호 없음 · 내 화면·이 클라이언트 사용자에게만)", local);
-    else igText("착용 중: 없음");
+    if (own >= 0) igText("Equipped: NTL tag %d", own);
+    else if (local >= 0) igTextColored((ImVec4){1, .75f, .3f, 1}, "Equipped: NTL tag %d (no password · local display and sharing clients only)", local);
+    else igText("Equipped: none");
     igSameLine(0, 12);
-    if (igSmallButton("태그 없음")) { ntl_tag_prefs.tag = -1; ntl_tag_prefs.local_only = false; pick = -1; save(); snprintf(message, sizeof message, "태그를 뺐습니다"); }
+    if (igSmallButton("Remove tag")) { ntl_tag_prefs.tag = -1; ntl_tag_prefs.local_only = false; pick = -1; save(); snprintf(message, sizeof message, "Tag removed"); }
     if (pick >= 0) {
-      igText("태그 %d 비밀번호", pick);
+      igText("Tag %d password", pick);
       igSetNextItemWidth(160);
       igInputText("##ntl-password", password, sizeof password, ImGuiInputTextFlags_Password, NULL, NULL);
       igSameLine(0, 6);
       igBeginDisabled(result == 1 || !password[0]);
-      if (igButton(result == 1 ? "확인 중…" : "확인", (ImVec2){0, 0})) { ntl_tag_password_check(pick, password); password[0] = 0; }
+      if (igButton(result == 1 ? "Verifying…" : "Verify", (ImVec2){0, 0})) { ntl_tag_password_check(pick, password); password[0] = 0; }
       igEndDisabled();
       igSameLine(0, 6);
-      if (igSmallButton("취소")) pick = -1;
-      if (igSmallButton("비밀번호 없이 쓰기 (내 화면에만)")) igOpenPopup_Str("비밀번호 없이 쓰기", 0);
+      if (igSmallButton("Cancel")) pick = -1;
+      if (igSmallButton("Use without password (local display)")) igOpenPopup_Str("Use without password", 0);
     }
     // Without the password: warned first, then worn on this screen only (never sent to anyone).
-    if (igBeginPopupModal("비밀번호 없이 쓰기", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
-      igTextColored((ImVec4){1, .75f, .3f, 1}, "주의: 태그 %d의 비밀번호가 없습니다.", pick);
-      igTextUnformatted("비밀번호 없이 쓰면 이 태그는 내 화면과, 태그 공유를 켠 이 클라이언트 사용자에게만 보입니다.", NULL);
-      igTextUnformatted("NTL 사용자(팀원 포함)에게는 보내지 않으며, 그들에게는 태그 없이 보입니다.", NULL);
-      igTextUnformatted("나중에 비밀번호를 확인하면 그때부터 다른 사람에게도 보입니다.", NULL);
-      if (igButton("내 화면에만 쓰기", (ImVec2){0, 0}) && pick >= 0) {
+    if (igBeginPopupModal("Use without password", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
+      igTextColored((ImVec4){1, .75f, .3f, 1}, "No password is available for tag %d.", pick);
+      igTextUnformatted("Without a password, this tag is visible only locally and to users of this client with tag sharing enabled.", NULL);
+      igTextUnformatted("It is not sent to NTL users, including teammates. They will see you without this tag.", NULL);
+      igTextUnformatted("Verify the password later to make it visible to other NTL users.", NULL);
+      if (igButton("Use locally", (ImVec2){0, 0}) && pick >= 0) {
         ntl_tag_prefs.tag = pick; ntl_tag_prefs.local_only = true; save();
-        snprintf(message, sizeof message, "태그 %d를 비밀번호 없이 착용 · 내 화면과 이 클라이언트 사용자에게만 보입니다", pick);
+        snprintf(message, sizeof message, "Tag %d equipped without password · Local display and sharing clients only", pick);
         pick = -1; igCloseCurrentPopup();
       }
       igSameLine(0, 8);
-      if (igButton("취소##local", (ImVec2){0, 0})) igCloseCurrentPopup();
+      if (igButton("Cancel##local", (ImVec2){0, 0})) igCloseCurrentPopup();
       igEndPopup();
     }
     if (message[0]) igTextWrapped("%s", message);
@@ -443,11 +448,11 @@ void ntl_tags_controls(tenv* env) {
       listed = ntl_tags_revision(); nf = nb = 0;
       for (int i = 0; i < NTL_TAG_MAX; i++) if (ntl_tag_get(i)) { if (ntl_tag_is_free(i)) free_ids[nf++] = i; else if (ntl_tag_needs_password(i)) bought_ids[nb++] = i; }
     }
-    if (igCollapsingHeader_TreeNodeFlags("무료 태그 (누구나)", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (igCollapsingHeader_TreeNodeFlags("Free tags", ImGuiTreeNodeFlags_DefaultOpen)) {
       igBeginChild_Str("##free", (ImVec2){0, 220}, ImGuiChildFlags_Borders, 0); grid(free_ids, nf); igEndChild();
     }
-    if (igCollapsingHeader_TreeNodeFlags("비밀번호 태그 (NTL에서 받은 태그)", 0)) {
-      igTextWrapped("비밀번호가 있으면 다른 사람에게도 보입니다(비밀번호는 저장하지 않고 NTL과 같은 방식의 해시만 저장). 비밀번호가 없으면 경고를 확인한 뒤 내 화면(과 태그 공유를 켠 이 클라이언트 사용자)에만 보이게 쓸 수 있습니다.");
+    if (igCollapsingHeader_TreeNodeFlags("Password-protected tags", 0)) {
+      igTextWrapped("A verified password makes the tag visible to other NTL users. Only the NTL-compatible hash is saved, not the password. Without a password, confirm the notice to use it locally and with appearance-sharing clients.");
       igBeginChild_Str("##bought", (ImVec2){0, 220}, ImGuiChildFlags_Borders, 0); grid(bought_ids, nb); igEndChild();
     }
   } else if (message[0]) igTextWrapped("%s", message);

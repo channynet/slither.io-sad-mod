@@ -1,3 +1,4 @@
+#include "replay_appearance.h"
 #include <stddef.h>
 #include "user_settings.h"
 
@@ -139,6 +140,7 @@ void read_user_settings(user_settings* usr_settings) {
 }
 
 void save_user_settings(user_settings* usr_settings) {
+  if(appearance_active()) return;
   FILE* f = fopen(USER_SETTINGS_FILE ".tmp", "wb");
   if (f == NULL) {
     printf("Error saving settings.");

@@ -77,10 +77,11 @@ void imgui_load_fonts(tuser_data* usr) {
         io->Fonts, "app/res/fonts/iconfont.ttf", 20 + i * 4, &icons_config,
         (const ImWchar[]){0xe900, 0xeaea, 0});
 
-    korean_config->MergeMode = false;
-    usr->imgui_data.regular_font[i] = korean_available
-        ? ImFontAtlas_AddFontFromMemoryTTF(io->Fonts, korean_data, (int)korean_size, 20 + i * 4, korean_config, NULL)
-        : ImFontAtlas_AddFontFromFileTTF(io->Fonts, "app/res/fonts/regular_regular.ttf", 20 + i * 4, NULL, NULL);
+    usr->imgui_data.regular_font[i] = ImFontAtlas_AddFontFromFileTTF(
+        io->Fonts, "app/res/fonts/regular_regular.ttf", 20 + i * 4, NULL, NULL);
+    if (korean_available)
+      ImFontAtlas_AddFontFromMemoryTTF(io->Fonts, korean_data, (int)korean_size,
+                                     20 + i * 4, korean_config, NULL);
 
     ImFontAtlas_AddFontFromFileTTF(
         io->Fonts, "app/res/fonts/iconfont.ttf", 20 + i * 4, &icons_config,

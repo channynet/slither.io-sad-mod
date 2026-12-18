@@ -1,5 +1,6 @@
 #include "server_status.h"
 #include "server_address.h"
+#include "server_handshake.h"
 #include "socket_latency.h"
 #include "../external/mongoose.h"
 #include "../platform/compat.h"
@@ -7,13 +8,16 @@
 #include <string.h>
 #include <time.h>
 #include <math.h>
-#define STATUS_LIMIT 32
+#define STATUS_LIMIT 512
+#define POPULATION_TTL 60000
+#define VISIBLE_TTL 1500
+#define POPULATION_TIMEOUT 8000
 #define PROBE_TIMEOUT 5000
 #define PROBE_TTL 20000
 static struct entry {
   char address[MAX_IPV4_LEN+1];
   server_status value;
-  ULONGLONG attempted,used;
+  ULONGLONG attempted,used,population_attempted,population_queued,visible;
 } entries[STATUS_LIMIT];
 static int count;
 static CRITICAL_SECTION lock;
@@ -91,24 +95,113 @@ static int measure(const char* address) {
   for(int i=0;i<2;i++) for(int j=i+1;j<3;j++) if(p.values[j]<p.values[i]) { float t=p.values[i];p.values[i]=p.values[j];p.values[j]=t; }
   return (int)lroundf(p.values[1]);
 }
+typedef struct { bool done,joined; int players; } population_probe;
+static void population_packet(struct mg_connection* c,const uint8_t* a,size_t len) {
+  population_probe* p=c->fn_data;
+  if(!len || p->done) return;
+  if(a[0]=='6' && !p->joined) {
+    if(len<3 || len>185) { p->done=true; return; }
+    uint8_t answer[27]; decode_secret(a,len,answer);
+    mg_ws_send(c,answer,sizeof(answer),WEBSOCKET_OP_BINARY);
+    uint8_t spawn[28]={115,30,CLIENT_VERSION>>8,CLIENT_VERSION&255,
+      54,206,204,169,97,178,74,136,124,117,14,210,106,236,8,208,136,213,140,111,
+      0,0,0,0};
+    mg_ws_send(c,spawn,sizeof(spawn),WEBSOCKET_OP_BINARY);
+    p->joined=true;
+  } else if(a[0]=='l' && p->joined && len>=6) {
+    size_t offset=6; int rows=0;
+    while(offset<len) {
+      if(len-offset<7 || ++rows>10) return;
+      offset+=7+a[offset+6];
+      if(offset>len) return;
+    }
+    p->players=((unsigned)a[4]<<8)|a[5]; p->done=true;
+  } else if(a[0]=='v') p->done=true;
+}
+static void population_callback(struct mg_connection* c,int ev,void* data) {
+  population_probe* p=c->fn_data;
+  if(ev==MG_EV_WS_OPEN) {
+    mg_ws_send(c,(uint8_t[]){1},1,WEBSOCKET_OP_BINARY);
+    mg_ws_send(c,(uint8_t[]){'c',0},2,WEBSOCKET_OP_BINARY);
+  } else if(ev==MG_EV_WS_MSG) {
+    struct mg_ws_message* msg=data;
+    const uint8_t* a=(const uint8_t*)msg->data.buf; size_t len=msg->data.len;
+    if(len && a[0]<32) {
+      size_t offset=0;
+      while(offset<len && !p->done) {
+        size_t n;
+        if(a[offset]<32) {
+          if(len-offset<2) { p->done=true; break; }
+          n=((unsigned)a[offset]<<8)|a[offset+1]; offset+=2;
+        } else n=a[offset++]-32;
+        if(!n || n>len-offset) { p->done=true; break; }
+        population_packet(c,a+offset,n); offset+=n;
+      }
+    } else population_packet(c,a,len);
+  } else if(ev==MG_EV_ERROR || ev==MG_EV_CLOSE) p->done=true;
+  if(c->recv.len>1024*1024) p->done=true;
+  if(p->done) c->is_closing=true;
+}
+static bool population_visible(const char* address) {
+  EnterCriticalSection(&lock); int i=find(address,false);
+  bool visible=i>=0 && GetTickCount64()-entries[i].visible<VISIBLE_TTL;
+  LeaveCriticalSection(&lock);
+  return visible && InterlockedCompareExchange(&menu,0,0) && !InterlockedCompareExchange(&stopping,0,0);
+}
+static int measure_population(const char* address) {
+  struct mg_mgr mgr; mg_mgr_init(&mgr);
+  population_probe p={.players=-1}; char url[160],host[MAX_IPV4_LEN+1]={0};
+  struct mg_connection* c=server_address_url(address,"/slither",url,sizeof(url),host,sizeof(host),PROBE_TIMEOUT)
+    ? mg_ws_connect(&mgr,url,population_callback,&p,"Origin: https://slither.com\r\n") : NULL;
+  if(*host && !server_address_host(c,host) && c) c->is_closing=true;
+  ULONGLONG start=GetTickCount64(),ping=start;
+  while(c && !p.done && GetTickCount64()-start<POPULATION_TIMEOUT && population_visible(address)) {
+    mg_mgr_poll(&mgr,10);
+    if(p.joined && GetTickCount64()-ping>=1000) {
+      mg_ws_send(c,(uint8_t[]){251},1,WEBSOCKET_OP_BINARY); ping=GetTickCount64();
+    }
+  }
+  mg_mgr_free(&mgr); return p.players;
+}
 static DWORD WINAPI worker(void* unused) {
   (void)unused; ULONGLONG last_save=0;
   while(!InterlockedCompareExchange(&stopping,0,0)) {
-    char address[MAX_IPV4_LEN+1]={0};
+    char address[MAX_IPV4_LEN+1]={0}; bool population=false;
+    int chosen=-1; ULONGLONG oldest=~(ULONGLONG)0;
     EnterCriticalSection(&lock);
-    for(int i=0;i<count;i++) if(entries[i].value.pending) {
-      if(!InterlockedCompareExchange(&menu,0,0)) entries[i].value.pending=false;
-      else { strcpy(address,entries[i].address); break; }
+    for(int i=0;i<count;i++) {
+      struct entry* e=&entries[i];
+      if(!InterlockedCompareExchange(&menu,0,0)) {
+        e->value.pending=e->value.population_pending=false; continue;
+      }
+      if(e->value.population_pending && GetTickCount64()-e->visible>=VISIBLE_TTL)
+        e->value.population_pending=false;
+      if(e->value.pending && e->attempted<oldest) {
+        chosen=i; oldest=e->attempted; population=false;
+      }
+      if(e->value.population_pending && e->population_queued<oldest) {
+        chosen=i; oldest=e->population_queued; population=true;
+      }
+    }
+    if(chosen>=0) {
+      strcpy(address,entries[chosen].address);
+      if(population) entries[chosen].population_attempted=GetTickCount64();
     }
     LeaveCriticalSection(&lock);
     if(*address) {
-      int ms=measure(address);
+      int ms=population?measure_population(address):measure(address);
       EnterCriticalSection(&lock); int i=find(address,false);
       if(i>=0) {
-        server_status* v=&entries[i].value; v->pending=false;
+        server_status* v=&entries[i].value;
+        if(population) v->population_pending=false; else v->pending=false;
         if(InterlockedCompareExchange(&menu,0,0)) {
-          v->failed=ms<0;
-          if(ms>=0) { v->ping_ms=ms; v->ping_at=(int64_t)time(NULL); v->game_ping=false; }
+          if(population) {
+            v->population_failed=ms<0;
+            if(ms>=0) { v->players=ms; v->players_at=(int64_t)time(NULL); InterlockedExchange(&dirty,1); }
+          } else {
+            v->failed=ms<0;
+            if(ms>=0) { v->ping_ms=ms; v->ping_at=(int64_t)time(NULL); v->game_ping=false; }
+          }
         }
       }
       LeaveCriticalSection(&lock);
@@ -149,6 +242,16 @@ bool server_status_get(const char* address,server_status* out) {
   EnterCriticalSection(&lock); int i=find(clean,false);
   if(i>=0) *out=entries[i].value;
   LeaveCriticalSection(&lock); return i>=0;
+}
+void server_status_request_population(const char* address) {
+  if(!initialized || !thread || !InterlockedCompareExchange(&menu,0,0)) return;
+  char clean[MAX_IPV4_LEN+1]; if(!clean_address(address,clean)) return;
+  EnterCriticalSection(&lock); int i=find(clean,true); ULONGLONG now=GetTickCount64();
+  struct entry* e=&entries[i]; e->used=e->visible=now;
+  if(!e->value.population_pending && (!e->population_attempted || now-e->population_attempted>=POPULATION_TTL)) {
+    e->value.population_pending=true; e->population_queued=now; SetEvent(wake);
+  }
+  LeaveCriticalSection(&lock);
 }
 void server_status_population(const char* address,int players) {
   if(!initialized || players<0 || players>65535) return;

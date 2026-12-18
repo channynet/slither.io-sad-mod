@@ -362,6 +362,19 @@ renderer* renderer_create(tenv* env) {
   return r;
 }
 
+// The border pass (bd.slang) shades the whole screen but leaves every pixel more than its
+// edge softness inside the wall fully transparent. Most of the time the wall is far off
+// screen: skip the pass then (it cost about 0.12 ms of GPU a frame on integrated graphics).
+static bool border_on_screen(const renderer* r) {
+  if (r->global.bd_opacity <= 0) return false;
+  float w = r->global.viewport[0], h = r->global.viewport[1], z = r->global.zoom;
+  float cx = w * .5f + (r->global.grd - r->global.view[0]) * z;
+  float cy = h * .5f + (r->global.grd - r->global.view[1]) * z;
+  float dx = fmaxf(fabsf(cx), fabsf(w - cx)), dy = fmaxf(fabsf(cy), fabsf(h - cy));
+  float inside = z * r->global.bd_radius - 2;          // transparent within this many pixels
+  return inside <= 0 || dx * dx + dy * dy >= inside * inside;
+}
+
 void renderer_render(renderer* r, tcontext* ctx, vec4 clear_color) {
   tcontext_frame* fr = ctx->frames + ctx->current_frame;
 
@@ -437,7 +450,7 @@ void renderer_render(renderer* r, tcontext* ctx, vec4 clear_color) {
   MARK(GPU_BODY);
   bst_renderer_render(r->bsta, ctx);
   MARK(GPU_GLOW_OVER);
-  bd_renderer_render(r->bdr, ctx);
+  if (border_on_screen(r)) bd_renderer_render(r->bdr, ctx);
   MARK(GPU_BORDER);
   bp_renderer_render(r->astr, ctx);
   MARK(GPU_EXTRA);

@@ -10,7 +10,9 @@ static void* counted_malloc(size_t n) { InterlockedIncrement(&copies); return ma
 
 native_preferences native_prefs;
 ntl_tag_settings ntl_tag_prefs;
-snake* get_snake(game_data* g,int id) { (void)g; (void)id; return NULL; }
+static snake test_snake;
+static bool test_playing;
+snake* get_snake(game_data* g,int id) { (void)g; (void)id; return test_playing?&test_snake:NULL; }
 int ntl_tag_own_local(void) { return -1; }
 bool personal_tag_share(share_image* out) { (void)out; return false; }
 bool personal_cosmetic_share(share_image* out) { (void)out; return false; }
@@ -56,5 +58,20 @@ int main(void) {
   tag_share_destroy();
   assert(!S.ready && !S.thread && !S.wake && !S.images[0].data);
   start(); assert(S.thread); tag_share_destroy(); // clean restart, no stale stop flag
+  static tuser_data usr;
+  tenv env={.usr=&usr};
+  usr.gdata.curr_screen=PLAYING;usr.gdata.conn=CONNECTED;usr.gdata.data.follow_view=true;
+  strcpy(usr.usrs.ipv4,"127.0.0.1:444");
+  ntl_tag_prefs.share=true;strcpy(ntl_tag_prefs.share_url,"https://relay.invalid");test_playing=true;
+  for(int kind=SPECIAL_FIRE;kind<SPECIAL_COUNT;kind++) {
+    native_prefs.special_skin=kind;native_prefs.fire_strength=1;
+    tag_share_tick(&env);
+    EnterCriticalSection(&S.lock);
+    double sent=-1;
+    assert(mg_json_get_num(mg_str(S.w.appearance),"$.special[0]",&sent));
+    assert(sent==(kind==SPECIAL_FIRE?SPECIAL_FIRE:SPECIAL_NONE));
+    LeaveCriticalSection(&S.lock);
+  }
+  tag_share_destroy();
   puts("Tag share worker: cache rollover, path validation, upload reuse, relay change and clean shutdown passed");
 }

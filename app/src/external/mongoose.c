@@ -14342,6 +14342,10 @@ long mg_io_send(struct mg_connection *c, const void *buf, size_t len) {
   }
   MG_VERBOSE(("%lu %ld %d", c->id, n, MG_SOCK_ERR(n)));
   if (MG_SOCK_PENDING(n)) return MG_IO_WAIT;
+  if (!c->is_udp && n <= 0) {
+    c->io_end = 2;
+    c->io_end_err = MG_SOCK_ERR(n);
+  }
   if (MG_SOCK_RESET(n)) return MG_IO_ERR;  // See #1507, #3031
   if (n <= 0) return MG_IO_ERR;
   return n;
@@ -14492,6 +14496,10 @@ static long recv_raw(struct mg_connection *c, void *buf, size_t len) {
   }
   MG_VERBOSE(("%lu %ld %d", c->id, n, MG_SOCK_ERR(n)));
   if (MG_SOCK_PENDING(n)) return MG_IO_WAIT;
+  if (!c->is_udp && n <= 0) {  // (local) how the peer ended the link: 0 FIN
+    c->io_end = 1;
+    c->io_end_err = n == 0 ? 0 : MG_SOCK_ERR(n);
+  }
   if (MG_SOCK_RESET(n)) return MG_IO_ERR;  // See #1507, #3031
   if (n <= 0) return MG_IO_ERR;
   return n;
@@ -26525,6 +26533,7 @@ static void mg_ws_mask(struct mg_connection *c, size_t len) {
 size_t mg_ws_send(struct mg_connection *c, const void *buf, size_t len,
                   int op) {
   uint8_t header[14];
+  if (c->ws_send_hook != NULL) c->ws_send_hook(c, buf, len);
   size_t header_len = mkhdr(len, op, c->is_client, header);
   if (!mg_send(c, header, header_len)) return 0;
   if (!mg_send(c, buf, len)) return header_len;

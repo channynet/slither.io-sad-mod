@@ -1,6 +1,7 @@
 #include "menu_background.h"
 #include "menu_background_image.h"
 #include "../user.h"
+#include "../game/native_preferences.h"
 #include "../platform/compat.h"
 #include <external/stb/stb_image.h>
 #include <errno.h>
@@ -42,7 +43,7 @@ void menu_background_prepare(tenv* env) {
       next->view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) : VK_NULL_HANDLE;
   if(!descriptor) {
     if(next) destroy_texture(env->ctx,next);
-    snprintf(background.message,sizeof(background.message),"배경 이미지를 표시하지 못했습니다. 더 작은 이미지를 선택하세요.");
+    snprintf(background.message,sizeof(background.message),"Could not display the background. Choose a smaller image.");
     return;
   }
   // Swap before this frame's draw lists, after prior frames finish.
@@ -57,7 +58,7 @@ void menu_background_init(tenv* env) {
   if(!file) return;
   unsigned char* bytes=read_image(file,&length,&background.pending,&background.width,&background.height);
   if(!bytes) {
-    snprintf(background.message,sizeof(background.message),"저장된 배경을 읽지 못했습니다. 이미지를 다시 선택하세요.");
+    snprintf(background.message,sizeof(background.message),"Could not read the saved background. Select the image again.");
     return;
   }
   free(bytes); background.change=true;
@@ -71,6 +72,7 @@ void menu_background_destroy(tenv* env) {
 }
 
 void menu_background_draw(tenv* env) {
+  if(native_prefs.no_mod_visuals && env->usr->gdata.curr_screen!=TITLE_SCREEN) return;
   if(env->usr->gdata.curr_screen==PLAYING || !background.descriptor) return;
   ImGuiViewport* viewport=igGetMainViewport();
   ImVec2 size=viewport->Size, uv0={0,0}, uv1={1,1};
@@ -91,50 +93,50 @@ static void choose_background(tenv* env) {
   dialog.hwndOwner=glfwGetWin32Window(env->wnd->handle);
   dialog.lpstrFilter=L"Images (PNG, JPG, BMP)\0*.png;*.jpg;*.jpeg;*.bmp\0\0";
   dialog.lpstrFile=path; dialog.nMaxFile=32768;
-  dialog.lpstrTitle=L"메뉴 배경 이미지 선택";
+  dialog.lpstrTitle=L"Choose menu background";
   dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
   if(!GetOpenFileNameW(&dialog)) {
-    if(CommDlgExtendedError()) snprintf(background.message,sizeof(background.message),"파일 선택 창을 열지 못했습니다.");
+    if(CommDlgExtendedError()) snprintf(background.message,sizeof(background.message),"Could not open the file picker.");
     return;
   }
   file=_wfopen(path,L"rb");
 #elif defined(__APPLE__)
   char path[4096];
-  if(!mac_choose_image("메뉴 배경 이미지 선택",path,sizeof(path))) return;
+  if(!mac_choose_image("Choose menu background",path,sizeof(path))) return;
   file=fopen(path,"rb");
 #else
-  snprintf(background.message,sizeof(background.message),"이 환경에서는 이미지 선택 창을 지원하지 않습니다.");
+  snprintf(background.message,sizeof(background.message),"The image picker is unavailable in this environment.");
   return;
 #endif
   unsigned char* pixels=NULL; int width=0,height=0; size_t length=0;
   unsigned char* bytes=read_image(file,&length,&pixels,&width,&height);
   if(!bytes) {
-    snprintf(background.message,sizeof(background.message),"PNG/JPG/BMP, 16MB 이하, 가로·세로 4096px 이하의 이미지를 선택하세요.");
+    snprintf(background.message,sizeof(background.message),"Choose a PNG/JPG/BMP up to 16 MB and 4096 pixels per side.");
     return;
   }
   if(!save_image(bytes,length)) {
     free(bytes); stbi_image_free(pixels);
-    snprintf(background.message,sizeof(background.message),"배경을 저장하지 못했습니다. 기존 배경을 유지합니다.");
+    snprintf(background.message,sizeof(background.message),"Could not save the background. Keeping the existing background.");
     return;
   }
   free(bytes); stbi_image_free(background.pending);
   background.pending=pixels; background.width=width; background.height=height;
   background.change=true; background.reset=false;
-  snprintf(background.message,sizeof(background.message),"배경을 저장했습니다. 다음 실행에도 유지됩니다.");
+  snprintf(background.message,sizeof(background.message),"Background saved for future sessions.");
 }
 
 void menu_background_settings(tenv* env) {
-  igSeparatorText("메뉴 배경");
-  if(igButton("배경 이미지 선택",(ImVec2){0})) choose_background(env);
+  igSeparatorText("Menu background");
+  if(igButton("Choose background image",(ImVec2){0})) choose_background(env);
   igSameLine(0,-1);
-  if(igButton("기본 배경 복원",(ImVec2){0})) {
+  if(igButton("Restore default background",(ImVec2){0})) {
     if(remove(BACKGROUND_PATH)==0 || errno==ENOENT) {
       stbi_image_free(background.pending); background.pending=NULL;
       background.change=true; background.reset=true;
-      snprintf(background.message,sizeof(background.message),"기본 배경으로 복원했습니다.");
-    } else snprintf(background.message,sizeof(background.message),"배경 파일을 삭제하지 못했습니다. 파일 접근 권한을 확인하세요.");
+      snprintf(background.message,sizeof(background.message),"Default background restored.");
+    } else snprintf(background.message,sizeof(background.message),"Could not delete the background file. Check file permissions.");
   }
-  igTextWrapped("PNG / JPG / BMP · 최대 16MB, 4096 × 4096px\n비율을 유지해 메뉴 화면을 채웁니다. 가장자리는 일부 잘릴 수 있습니다.");
+  igTextWrapped("PNG / JPG / BMP · Up to 16 MB, 4096 x 4096 pixels\nFills the menu while preserving aspect ratio. Edges may be cropped.");
   if(background.message[0]) igTextWrapped("%s",background.message);
   igSpacing();
 }

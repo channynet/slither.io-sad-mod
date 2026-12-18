@@ -33,7 +33,7 @@ static bool decode(struct mg_str row,skin_design* d) {
   memset(d,0,sizeof(*d));
   double kind;
   if(mg_json_get_num(row,"$.special_skin",&kind)) {
-    if(!isfinite(kind)||floor(kind)!=kind||kind<0||kind>6) return false;
+    if(!isfinite(kind)||floor(kind)!=kind||kind<0||kind>9) return false;
     d->special_skin=(int)kind;
   }
   char* code=mg_json_get_str(row,"$.code");

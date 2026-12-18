@@ -156,7 +156,7 @@ bool credential_store_load_profiles(const wchar_t* path,team_profiles* out) {
     stored_keys keys; memcpy(&keys,data,sizeof(keys));
     if(keys.version==1 && key_ok(keys.auth,513) && key_ok(keys.team,513)) {
       out->count=1; out->selected=0;
-      strcpy(out->items[0].name,"기본 팀키"); strcpy(out->items[0].auth,keys.auth); strcpy(out->items[0].team,keys.team);
+      strcpy(out->items[0].name,"Default team key"); strcpy(out->items[0].auth,keys.auth); strcpy(out->items[0].team,keys.team);
       ok=true;
     }
     wipe(&keys,sizeof(keys));

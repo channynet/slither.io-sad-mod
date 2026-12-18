@@ -5,6 +5,7 @@
 #include "../game/ntl_tags.h"
 #include "../ui/personal_tag.h"
 #include "../game/native_preferences.h"
+#include "../ui/fire_skin.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,8 +122,8 @@ static DWORD WINAPI worker(void* unused) {
         memcpy(S.list, got, sizeof(share_entry) * (size_t)n); S.list_count = n; S.list_generation++;
         snprintf(S.list_server, sizeof S.list_server, "%s", w.server);
         int others = 0; for (int i = 0; i < n; i++) if (got[i].sid != w.sid) others++;
-        snprintf(S.status, sizeof S.status, "연결됨 · 이 서버의 외형 공유 %d명", others);
-      } else if(S.w.generation==w.generation) snprintf(S.status, sizeof S.status, status ? "공유 서버 오류 (%d)" : "공유 서버에 연결하지 못함", status);
+        snprintf(S.status, sizeof S.status, "Connected · %d appearance-sharing users on this server", others);
+      } else if(S.w.generation==w.generation) snprintf(S.status, sizeof S.status, status ? "Sharing server error (%d)" : "Could not connect to sharing server", status);
       LeaveCriticalSection(&S.lock);
     }
     // pictures asked for: from the relay, kept on disk
@@ -169,9 +170,9 @@ static void start(void) {
   S.ready = true;
   InitializeCriticalSection(&S.lock);
   S.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-  snprintf(S.status, sizeof S.status, "꺼짐");
+  snprintf(S.status, sizeof S.status, "Off");
   if (S.wake) S.thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
-  if (!S.thread) snprintf(S.status, sizeof S.status, "공유 작업을 시작하지 못함");
+  if (!S.thread) snprintf(S.status, sizeof S.status, "Could not start sharing worker");
 }
 
 void tag_share_tick(tenv* env) {
@@ -206,7 +207,8 @@ void tag_share_tick(tenv* env) {
       for(int i=0;i<n*3;i++) at+=snprintf(gradient+at,sizeof(gradient)-at,",%.3f",native_prefs.gradient_colors[i/3][i%3]);
       snprintf(gradient+at,sizeof(gradient)-at,"]");
     }
-    snprintf(w.appearance,sizeof(w.appearance),"{\"fire\":%.3f,\"special\":[%d,%.3f],\"gradient\":%s,\"cosmetic\":%s}",native_prefs.fire_skin && native_prefs.special_skin<2?native_prefs.fire_strength:0,native_prefs.special_skin,native_prefs.fire_strength,gradient,cosmetic);
+    int shared_kind=special_skin_shared_kind(native_prefs.special_skin);
+    snprintf(w.appearance,sizeof(w.appearance),"{\"fire\":%.3f,\"special\":[%d,%.3f],\"gradient\":%s,\"cosmetic\":%s}",native_prefs.fire_skin && native_prefs.special_skin<2?native_prefs.fire_strength:0,shared_kind,native_prefs.fire_strength,gradient,cosmetic);
   } else if (url[0]) snprintf(w.url, sizeof w.url, "%s", url);
   EnterCriticalSection(&S.lock);
   bool same = S.w.want == w.want && !strcmp(S.w.url, w.url) && !strcmp(S.w.server, w.server) && S.w.sid == w.sid && !strcmp(S.w.tag, w.tag) && !strcmp(S.w.appearance,w.appearance);
@@ -214,7 +216,7 @@ void tag_share_tick(tenv* env) {
     int generation = S.w.generation + 1;
     if (strcmp(S.w.url,w.url)) S.failed_count = 0;
     S.w = w; S.w.generation = generation;
-    if (!w.want) { S.list_count = 0; S.list_generation++; snprintf(S.status, sizeof S.status, url[0] ? (ntl_tag_prefs.share ? "게임 중에만 공유" : "꺼짐") : "공유 서버 주소 없음"); }
+    if (!w.want) { S.list_count = 0; S.list_generation++; snprintf(S.status, sizeof S.status, url[0] ? (ntl_tag_prefs.share ? "Sharing is active only in game" : "Off") : "No sharing server address"); }
   }
   for(int i=0;i<2;i++) if(w.hash[i][0] && strcmp(S.images[i].hash,w.hash[i]) && image[i].png && image[i].length) {
     unsigned char* copy=malloc(image[i].length);
@@ -247,7 +249,7 @@ bool tag_share_image_path(const char* hash, char* path, size_t cap) {
 }
 const char* tag_share_status(void) {
   static char copy[96];
-  if (!S.ready) return "꺼짐";
+  if (!S.ready) return "Off";
   EnterCriticalSection(&S.lock); snprintf(copy, sizeof copy, "%s", S.status); LeaveCriticalSection(&S.lock);
   return copy;
 }

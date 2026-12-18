@@ -1,4 +1,5 @@
 #include "snake_swarm.h"
+#include "video_export.h"
 #include "../user.h"
 #include "../platform/swarm_worker.h"
 #include "native_preferences.h"
@@ -16,20 +17,20 @@ static double last_command;
 static int last_mode=-1;
 static unsigned session;
 static char status[640];
-static const char* modes[]={"마우스 추적","사용자 추적","직진","비","회오리"};
+static const char* modes[]={"Follow mouse","Follow player","Straight","Rain","Vortex"};
 static const char* reason(const char* state) {
- if(!strcmp(state,"access_denied")) return "서버가 접근 거절 · 추가 접속 중단";
- if(!strcmp(state,"rate_limited")) return "서버가 요청 제한 · 추가 접속 중단";
- if(!strcmp(state,"admission_stopped")) return "추가 접속 중단 · G로 종료";
- if(!strcmp(state,"connection_failed")) return "접속 실패 · 재시도 대기";
- if(!strcmp(state,"handshake_rejected")) return "생성 전 연결 종료 · 재시도 대기";
- if(!strcmp(state,"handshake_timeout")) return "생성 응답 없음 · 재시도 대기";
- if(!strcmp(state,"connection_closed")) return "연결 종료 · 재시도 대기";
- if(!strcmp(state,"respawning")) return "봇 사망 · 재생성 대기";
- if(!strcmp(state,"control_timeout")) return "제어 신호 중단";
- if(!strcmp(state,"invalid_target")) return "잘못된 목표";
- if(!strcmp(state,"worker_failed") || !state[0]) return "봇 프로그램 실행 오류";
- return "초당 최대 1마리 접속";
+ if(!strcmp(state,"access_denied")) return "Server denied access · Further connections stopped";
+ if(!strcmp(state,"rate_limited")) return "Server rate limit · Further connections stopped";
+ if(!strcmp(state,"admission_stopped")) return "Connections stopped · Press G to stop";
+ if(!strcmp(state,"connection_failed")) return "Connection failed · Waiting to retry";
+ if(!strcmp(state,"handshake_rejected")) return "Disconnected before spawning · Waiting to retry";
+ if(!strcmp(state,"handshake_timeout")) return "No spawn response · Waiting to retry";
+ if(!strcmp(state,"connection_closed")) return "Disconnected · Waiting to retry";
+ if(!strcmp(state,"respawning")) return "Bot died · Waiting to respawn";
+ if(!strcmp(state,"control_timeout")) return "Control signal lost";
+ if(!strcmp(state,"invalid_target")) return "Invalid target";
+ if(!strcmp(state,"worker_failed") || !state[0]) return "Bot process failed";
+ return "At most one connection per second";
 }
 void snake_swarm_stop(void) {
  if(active) swarm_worker_stop();
@@ -47,7 +48,7 @@ void snake_swarm_tick(tenv* env) {
  bool playing=g->curr_screen==PLAYING && g->conn==CONNECTED && g->connection &&
   !g->closed && !g->connection->is_closing && me && !me->dead && !death_review.frozen && env->config.running;
  if(!playing || (active && session!=g->network_session)) {
-  if(active) {snake_swarm_stop();snprintf(status,sizeof(status),"봇 종료 · 게임 접속 종료");}
+  if(active) {snake_swarm_stop();snprintf(status,sizeof(status),"Bots stopped · Game disconnected");}
   toggle_requested=false;return;
  }
  bool mouse_free=glfwGetWindowAttrib(env->wnd->handle,GLFW_FOCUSED) &&
@@ -57,7 +58,7 @@ void snake_swarm_tick(tenv* env) {
   twindow_key_down(env->wnd,GLFW_KEY_LEFT_SUPER)||twindow_key_down(env->wnd,GLFW_KEY_RIGHT_SUPER);
  bool toggle=toggle_requested || (pressed && mouse_free && !modifier && !key_conflict(env));
  toggle_requested=false;
- if(active && toggle) {snake_swarm_stop();snprintf(status,sizeof(status),"봇 종료");return;}
+ if(active && toggle) {snake_swarm_stop();snprintf(status,sizeof(status),"Bots stopped");return;}
  if(native_prefs.swarm_mode<0 || native_prefs.swarm_mode>4) native_prefs.swarm_mode=0;
  if(last_mode!=native_prefs.swarm_mode || (toggle && !active)) {
   center_x=me->xx;center_y=me->yy;target_x=me->xx;target_y=me->yy;last_mode=native_prefs.swarm_mode;
@@ -72,59 +73,59 @@ void snake_swarm_tick(tenv* env) {
  if(!isfinite(target_x)||!isfinite(target_y)) return;
  if(toggle && !active) {
   active=swarm_worker_start(env->usr->usrs.ipv4,target_x,target_y,native_prefs.swarm_count);
-  if(!active) {swarm_worker_state s=swarm_worker_poll();snprintf(status,sizeof(status),"봇 실행 실패 · 봇 프로그램 파일을 확인하세요\n%s",s.detail);return;}
+  if(!active) {swarm_worker_state s=swarm_worker_poll();snprintf(status,sizeof(status),"Could not start bots. Check the bot executable.\n%s",s.detail);return;}
   session=g->network_session;last_command=-1;
  }
  if(!active) return;
- double now=glfwGetTime();
+ double now=game_time();
  if(now-last_command>=.05 || now<last_command || last_command<0) {
   if(!swarm_worker_control(target_x,target_y,native_prefs.swarm_mode,
     native_prefs.swarm_direction*3.141592653589793/180,native_prefs.swarm_boost)) {
-   snake_swarm_stop();snprintf(status,sizeof(status),"봇 종료 · 제어 신호 전송 실패");return;
+   snake_swarm_stop();snprintf(status,sizeof(status),"Bots stopped · Failed to send control signal");return;
   }
   last_command=now;
  }
  swarm_worker_state s=swarm_worker_poll();
  if(!s.running || !strcmp(s.state,"control_timeout") || !strcmp(s.state,"invalid_target")) {
   swarm_worker_stop();active=false;
-  snprintf(status,sizeof(status),"봇 종료 · %s",reason(s.state));return;
+  snprintf(status,sizeof(status),"Bots stopped · %s",reason(s.state));return;
  }
  bool admission_stopped=!strcmp(s.state,"access_denied") || !strcmp(s.state,"rate_limited") || !strcmp(s.state,"admission_stopped");
- snprintf(status,sizeof(status),"봇 %d/%d · 접속 중 %d · %s %d\n%s · %s",
-  s.active,s.total,s.connecting,admission_stopped?"접속 중단":"재시도 대기",s.waiting,modes[native_prefs.swarm_mode],
-  s.active==s.total?"G로 종료":reason(s.state));
+ snprintf(status,sizeof(status),"Bots %d/%d · Connecting %d · %s %d\n%s · %s",
+  s.active,s.total,s.connecting,admission_stopped?"Connections stopped":"Waiting to retry",s.waiting,modes[native_prefs.swarm_mode],
+  s.active==s.total?"Press G to stop":reason(s.state));
  if(s.detail[0]) {
   size_t used=strlen(status);snprintf(status+used,sizeof(status)-used,"\n%s",s.detail);
  }
 }
 void snake_swarm_settings(tenv* env) {
- igSeparatorText("봇 조종");
- igTextWrapped("이 PC에서 별도의 지렁이를 접속시킵니다. G를 한 번 누르면 시작하고 다시 누르면 종료합니다.");
+ igSeparatorText("Bots");
+ igTextWrapped("Connect additional snakes from this PC. Press G once to start, then again to stop.");
  igBeginDisabled(active);
  igSetNextItemWidth(230);
- igSliderInt("생성 수",&native_prefs.swarm_count,1,100,"%d 마리",ImGuiSliderFlags_AlwaysClamp);
+ igSliderInt("Requested count",&native_prefs.swarm_count,1,100,"%d bots",ImGuiSliderFlags_AlwaysClamp);
  igEndDisabled();
  igSetNextItemWidth(230);
- igCombo_Str_arr("이동 방식",&native_prefs.swarm_mode,modes,5,-1);
+ igCombo_Str_arr("Movement",&native_prefs.swarm_mode,modes,5,-1);
  if(native_prefs.swarm_mode==2 || native_prefs.swarm_mode==3) {
   igSetNextItemWidth(230);
-  igSliderInt("진행 방향",&native_prefs.swarm_direction,0,359,"%d 도",ImGuiSliderFlags_AlwaysClamp);
-  igTextWrapped("0도는 오른쪽, 90도는 아래쪽입니다.");
+  igSliderInt("Direction",&native_prefs.swarm_direction,0,359,"%d degrees",ImGuiSliderFlags_AlwaysClamp);
+  igTextWrapped("0 degrees points right; 90 degrees points down.");
  }
- igCheckbox("봇 가속",&native_prefs.swarm_boost);
- igTextWrapped("생성 수는 요청 수입니다. 실제 생성 수는 게임 서버의 접속 허용 범위에 따라 달라집니다.");
- igTextWrapped("직진과 비는 지정한 방향으로 이동합니다. 비와 회오리의 중심은 시작할 때의 내 위치입니다.");
- if(key_conflict(env)) igTextWrapped("G가 다른 기능에 지정돼 있습니다. 단축키 설정을 바꾸거나 아래 버튼을 사용하세요.");
+ igCheckbox("Boost bots",&native_prefs.swarm_boost);
+ igTextWrapped("This is the requested count. The actual count depends on the game server's connection limits.");
+ igTextWrapped("Straight and Rain follow the selected direction. Rain and Vortex are centered on your starting position.");
+ if(key_conflict(env)) igTextWrapped("G is assigned to another action. Change the hotkey or use the buttons below.");
  bool ready=env->usr->gdata.curr_screen==PLAYING && env->usr->gdata.conn==CONNECTED;
  igBeginDisabled(!active && !ready);
- if(igButton(active?"봇 정지":"봇 시작",(ImVec2){150,0})) {
-  if(active) {snake_swarm_stop();snprintf(status,sizeof(status),"봇 종료");}
+ if(igButton(active?"Stop bots":"Start bots",(ImVec2){150,0})) {
+  if(active) {snake_swarm_stop();snprintf(status,sizeof(status),"Bots stopped");}
   else toggle_requested=true;
  }
  igEndDisabled();
- if(!ready) igTextWrapped("게임에 접속한 뒤 G를 누르세요.");
+ if(!ready) igTextWrapped("Join a game before pressing G.");
  if(status[0]) igTextWrapped("%s",status);
- igTextWrapped("앱 종료·내 지렁이 사망·서버 변경 시 봇을 종료합니다. 설정과 채팅을 열면 마우스 목표를 유지합니다.");
+ igTextWrapped("Bots stop when you quit, die, or change servers. Opening settings or chat holds the mouse target.");
 }
 void snake_swarm_draw(tenv* env) {
  if(!status[0]) return;

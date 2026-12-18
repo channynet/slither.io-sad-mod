@@ -1,4 +1,5 @@
 #include "input.h"
+#include "video_export.h"
 
 #include "../user.h"
 #include "../network/ntl.h"
@@ -13,6 +14,8 @@
 #include "native_preferences.h"
 #include "perf_trace.h"
 #include "death_review.h"
+#include "game_record.h"
+#include "replay_bar.h"
 
 bool safe_wall_steering;
 float safe_wall_angle;
@@ -65,7 +68,7 @@ static const snake* hug_pick(tenv* env,game_data* g,const snake* me,float hx,flo
 // at the first E of each run, kept under 2 MB). Lines: time, what happened.
 static FILE* hug_log_file; static long hug_log_bytes; static double hug_log_last[12];
 void body_hug_log(int kind,const char* fmt,...) {
-  double t=glfwGetTime();
+  double t=game_time();
   if(kind>=0 && kind<12) { if(t-hug_log_last[kind]<.25) return; hug_log_last[kind]=t; }   // the same kind at most 4 times a second
   if(!hug_log_file) { hug_log_file=fopen("hug-log.txt","w"); if(!hug_log_file) return; }
   if(hug_log_bytes>2000000) return;
@@ -162,6 +165,9 @@ void input(tenv* env) {
 
   }
 
+  if(env->ms->dwheel!=0 || (!target_marker_captured() &&
+      (tkeyboard_key_pressed(env->kb,GLFW_KEY_M) || tkeyboard_key_pressed(env->kb,GLFW_KEY_N))))
+    threat_zoom_manual(env);
   gdata->data.ms_zoom *= expf(env->ms->dwheel * usrs->zoom_step);
 
   if (!target_marker_captured() && tkeyboard_key_pressed(env->kb, GLFW_KEY_M))
@@ -198,17 +204,17 @@ void input_network(tenv* env) {
   tcontext* ctx=env->ctx;
   struct mg_connection* connection=gdata->connection;
   if(gdata->conn!=CONNECTED || !connection || connection->is_closing || gdata->closed) return;
-  float now=(float)(glfwGetTime()*1000.0);
+  float now=(float)(game_time()*1000.0);
   if(!gdata->data.wfpr && input_due(now,gdata->data.last_ping_mtm,250)) {
     if(mg_ws_send(connection,(uint8_t[]){251},1,WEBSOCKET_OP_BINARY)) {
       gdata->data.last_ping_mtm=now; gdata->data.wfpr=true;
-      ping_begin(&gdata->ping_tracker,glfwGetTime()*1000.0,connection->send.len);
+      ping_begin(&gdata->ping_tracker,game_time()*1000.0,connection->send.len);
     }
   }
   // Chat captures typing/clicks, but the cursor still steers the snake.
   // Other UI and focus loss continue to suspend manual steering.
   bool bot_active=usrs->hotkeys[HOTKEY_BOT].active;
-  bool ui_capture=igGetIO_Nil()->WantTextInput || ntl_mouse_captured();
+  bool ui_capture=igGetIO_Nil()->WantTextInput || ntl_mouse_captured() || replay_bar_captured();
   // E (body hug) does not use the mouse, so the pointer resting on a panel (chat, team list,
   // settings) does not stop it; typing and an unfocused window still do.
   bool hug_held=body_hug_active && !igGetIO_Nil()->WantTextInput;
@@ -239,6 +245,13 @@ void input_network(tenv* env) {
   glfwGetCursorPos(env->wnd->handle,&mouse_x,&mouse_y);
   env->ms->pos[0]=(float)mouse_x; env->ms->pos[1]=(float)mouse_y;
   int xm=(int)mouse_x-ctx->size[0]/2,ym=(int)mouse_y-ctx->size[1]/2;
+  // Previewing a recording on the replay server: a left click picks the snake under the
+  // pointer, to be steered when the stretch is replayed (240, u16 x, u16 y: the map point).
+  if(gdata->data.replay_pick && !ui_capture && gdata->data.gsc>0 && tmouse_button_pressed(env->ms,GLFW_MOUSE_BUTTON_LEFT)) {
+    double wx=gdata->data.view_xx+xm/gdata->data.gsc, wy=gdata->data.view_yy+ym/gdata->data.gsc;
+    int px=(int)fmin(65535,fmax(0,lround(wx))), py=(int)fmin(65535,fmax(0,lround(wy)));
+    mg_ws_send(connection,(uint8_t[]){240,px>>8,px&255,py>>8,py&255},5,WEBSOCKET_OP_BINARY);
+  }
   if(bot_active) { xm=gdata->bot.output.xm; ym=gdata->bot.output.ym; }
   // F1/F2 (as NTL's Coil Left/Right): point 135 degrees round to that side of the heading, so
   // the snake keeps turning as hard as it can (the mouse and the bot are ignored meanwhile).
@@ -408,7 +421,7 @@ void input_network(tenv* env) {
     if (xm != gdata->data.lsxm || ym != gdata->data.lsym) want_e = true;
     if (safe_steer || safe_pending) want_e = true;   // the wall angle moves while the mouse stays
     if (hug_steer || hug_pending) want_e = true;
-    me->eang = atan2f(ym, xm);
+    if (!me->server_eye) me->eang = atan2f(ym, xm);
     float ang;
     if (want_e && input_due(now,gdata->data.last_e_mtm,STEER_INTERVAL_MS)) {
       hug_fresh = false;
@@ -419,7 +432,7 @@ void input_network(tenv* env) {
       float d2 = xm * xm + ym * ym;
       if (d2 > 256) {
         ang = atan2f(ym, xm);
-        me->eang = ang;
+        if (!me->server_eye) me->eang = ang;
       } else
         ang = me->wang;
       if (safe_steer) ang = (float)safe_want;
@@ -437,4 +450,5 @@ void input_network(tenv* env) {
         mg_ws_send(connection, (uint8_t[]){sang & 255}, 1, WEBSOCKET_OP_BINARY);
       }
     }
+    game_record_eye(me);
 }

@@ -35,6 +35,7 @@ bool twindow_key_down(twindow* w,int k){(void)w;return k==GLFW_KEY_G&&key;}
 int glfwGetWindowAttrib(GLFWwindow* w,int attribute){(void)w;(void)attribute;return focused;}
 void glfwGetCursorPos(GLFWwindow* w,double* x,double* y){(void)w;*x=mouse_x;*y=mouse_y;}
 double glfwGetTime(void){return now;}
+double game_time(void){return now;}
 ImGuiIO* igGetIO_Nil(void){return &io;}
 snake* get_snake(game_data* g,int id){(void)g;return id==7?&me:NULL;}
 bool target_marker_captured(void){return target_captured;}

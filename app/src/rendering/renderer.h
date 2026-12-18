@@ -38,6 +38,7 @@ typedef struct renderer {
     alignas(4) float max_minimap_size;
     alignas(4) float minimap_data_size;
     alignas(4) float minimap_opacity;
+    alignas(4) float no_mod_visuals;
   } global;
 
   texture* tex_atlas;

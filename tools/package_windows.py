@@ -19,7 +19,7 @@ README = f'''Slither Native {VERSION} · Windows x64
 
 1. ZIP을 폴더에 모두 풀어 주세요.
 2. SlitherNative.exe를 실행하세요. app 폴더와 update.ps1을 함께 유지해 주세요.
-3. 닉네임을 입력하세요. Play 바로 위의 "실시간 서버 선택"에서 서버를 고른 뒤 "선택한 서버로 접속"을 누르세요.
+3. 닉네임을 입력하세요. Live servers에서 서버를 고른 뒤 접속하세요.
    목록에는 국가·지역, 주소, 접속 수, 핑, 상위 10명과 갱신 시각이 표시됩니다. 접속 수에는 봇이 포함될 수 있습니다.
    기존 방식으로 주소를 직접 입력한 뒤 Play를 눌러도 됩니다.
 4. F8의 채팅창 아래 메뉴에서 "팀 연결 설정"을 열고 본인의 NTL 인증키/팀 ID를 입력할 수 있습니다.
@@ -28,8 +28,10 @@ README = f'''Slither Native {VERSION} · Windows x64
 설정 > 화면 > 메뉴 배경: PNG/JPG/BMP 선택 및 기본 배경 복원 (16MB, 4096px 이하).
 선택한 이미지는 menu-background.image에 보관되어 다음 실행과 업데이트 후에도 유지됩니다.
 
-스킨 설정 > 특별한 스킨: 불꽃·얼음·번개·오로라·별빛·물결 중 하나를 선택하고 효과 강도를 조절합니다.
-OK를 누르면 저장된 스킨에 보관합니다. 같은 서버에서 외형 공유를 켠 0.116 이상 사용자끼리 새 효과를 볼 수 있습니다.
+Skin editor > Special skins: Fire 또는 Rainbow를 선택하세요. OK를 누르면 저장됩니다.
+F4: 현재 판의 직전 킬에 별표를 저장합니다. 채팅 입력 중에는 작동하지 않습니다.
+Q를 누르는 동안: 주변 위협에 맞춰 자동으로 줌을 조절합니다.
+Settings의 Team / Performance / Gameplay / Display에서 목적별 설정을 조절하세요.
 
 설정 > 봇 조종: 생성 수·이동 방식·가속을 설정합니다.
 G 한 번: 별도 봇 시작. G 다시 한 번: 봇 정지. 기본 생성 수는 1마리입니다.
@@ -129,7 +131,8 @@ def main():
                 shutil.copy2(source, target)
         # Original built-in face artwork: explicit allowlist, never user imports.
         face_assets = {'app/res/faces/jmou3.png', 'app/res/faces/sest5.png',
-                       'app/res/certs/ca.pem', 'app/res/certs/LICENSE.txt'}
+                       'app/res/certs/ca.pem', 'app/res/certs/LICENSE.txt',
+                       'app/res/server-directory.json'}
         for relative in sorted(face_assets):
             target = package / relative
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,7 @@
 #include "fd_renderer.h"
 
 #include <string.h>
+#include "../game/native_preferences.h"
 
 fd_renderer* fd_renderer_create(tcontext* ctx, int max_instances, int max_p_instances,
                                 VkPipelineLayout layout, VkRenderPass pass) {
@@ -51,7 +52,7 @@ fd_renderer* fd_renderer_create(tcontext* ctx, int max_instances, int max_p_inst
                            .stride = sizeof(fd_instance),
                            .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE},
                       },
-                  .vertexAttributeDescriptionCount = 4,
+                  .vertexAttributeDescriptionCount = 5,
                   .pVertexAttributeDescriptions =
                       (VkVertexInputAttributeDescription[]){
                           {.location = 0,
@@ -69,7 +70,9 @@ fd_renderer* fd_renderer_create(tcontext* ctx, int max_instances, int max_p_inst
                           {.location = 3,
                            .binding = 1,
                            .format = VK_FORMAT_R32_SFLOAT,
-                           .offset = offsetof(fd_instance, flicker)}}},
+                           .offset = offsetof(fd_instance, flicker)},
+                          {.location = 4, .binding = 1, .format = VK_FORMAT_R32_SFLOAT,
+                           .offset = offsetof(fd_instance, style)}}},
           .pInputAssemblyState =
               &(VkPipelineInputAssemblyStateCreateInfo){
                   .sType =
@@ -207,7 +210,7 @@ fd_renderer* fd_renderer_create(tcontext* ctx, int max_instances, int max_p_inst
                            .stride = sizeof(fd_instance),
                            .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE},
                       },
-                  .vertexAttributeDescriptionCount = 4,
+                  .vertexAttributeDescriptionCount = 5,
                   .pVertexAttributeDescriptions =
                       (VkVertexInputAttributeDescription[]){
                           {.location = 0,
@@ -225,7 +228,9 @@ fd_renderer* fd_renderer_create(tcontext* ctx, int max_instances, int max_p_inst
                           {.location = 3,
                            .binding = 1,
                            .format = VK_FORMAT_R32_SFLOAT,
-                           .offset = offsetof(fd_instance, flicker)}}},
+                           .offset = offsetof(fd_instance, flicker)},
+                          {.location = 4, .binding = 1, .format = VK_FORMAT_R32_SFLOAT,
+                           .offset = offsetof(fd_instance, style)}}},
           .pInputAssemblyState =
               &(VkPipelineInputAssemblyStateCreateInfo){
                   .sType =
@@ -338,18 +343,29 @@ fd_renderer* fd_renderer_create(tcontext* ctx, int max_instances, int max_p_inst
   return r;
 }
 
-void fd_renderer_push(fd_renderer* r, const fd_instance* instance) {
-  if (r->num_instances >= r->max_instances) {
-    return;
+static fd_instance food_appearance(const fd_instance* instance) {
+  fd_instance decorated=*instance;
+  if(native_prefs.food_style && !native_prefs.no_mod_visuals) {
+    float size=decorated.circle.z*native_prefs.food_size;
+    decorated.circle.x+=(decorated.circle.z-size)*.5f;
+    decorated.circle.y+=(decorated.circle.z-size)*.5f;
+    decorated.circle.z=size;
+    for(int c=0;c<3;c++) decorated.color.raw[c]=(native_prefs.food_custom_color ? native_prefs.food_tint[c] : decorated.color.raw[c])*native_prefs.food_brightness;
+    decorated.style=(float)native_prefs.food_style;
   }
-  r->instances[r->num_instances++] = *instance;
+  return decorated;
+}
+
+void fd_renderer_push(fd_renderer* r, const fd_instance* instance) {
+  if (r->num_instances >= r->max_instances) return;
+  r->instances[r->num_instances++] = food_appearance(instance);
 }
 
 void fd_renderer_push_p(fd_renderer* r, const fd_instance* instance) {
   if (r->num_p_instances >= r->max_p_instances) {
     return;
   }
-  r->p_instances[r->num_p_instances++] = *instance;
+  r->p_instances[r->num_p_instances++] = food_appearance(instance);
 }
 
 void fd_renderer_render(fd_renderer* r, tcontext* ctx) {

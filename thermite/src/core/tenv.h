@@ -24,6 +24,10 @@ typedef struct tenv {
     float aspect_ratio;
     const char* title;
     int fif;
+    int fixed_size[2];   // >0: a borderless window of exactly this many pixels (video mode)
+    int fixed_pos[2];    // where its top left corner goes (may be off every screen)
+    bool start_known;    // start_point is set: open on the monitor holding it, not the primary one
+    int start_point[2];  // a point (screen coordinates) inside the window when it was last used
   } config;
 } tenv;
 

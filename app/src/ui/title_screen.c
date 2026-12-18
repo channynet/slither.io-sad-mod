@@ -1,11 +1,14 @@
+#include "tooltips.h"
 #include "../network/ntl.h"
 #include "title_screen.h"
 #include "server_browser.h"
 #include "menu_animation.h"
+#include "../game/record_favorite.h"
 
 #include "../network/server.h"
 #include "../network/callback.h"
 #include "../network/server_history.h"
+#include "../network/server_labels.h"
 #include "../network/server_status.h"
 #include "../user.h"
 #include <external/stb/stb_image.h>
@@ -96,7 +99,7 @@ void ui_title_screen(tenv* env) {
   draw_menu_meme(env);
   float frame_height = igGetFrameHeight();
   float panel_width = fminf(480, ctx->size[0] - 32);
-  float panel_height = fminf(ctx->size[1] - 48, frame_height * 9 + 158);
+  float panel_height = fminf(ctx->size[1] - 48, frame_height * 10 + 158);
   igSetCursorPos((ImVec2){(ctx->size[0]-panel_width)*.5f,
                          fmaxf(24,(ctx->size[1]-panel_height)*.5f)});
   igPushStyleVar_Vec2(ImGuiStyleVar_WindowPadding,(ImVec2){24,24});
@@ -125,7 +128,7 @@ void ui_title_screen(tenv* env) {
   igInputTextWithHint("##nickname_input", "Nickname", usrs->nickname,
                       MAX_NICKNAME_LEN + 1, ImGuiInputTextFlags_None, NULL, NULL);
   igSetNextItemWidth(logo_size-frame_height-style->ItemSpacing.x);
-  igInputTextWithHint("##ipv4_input", "IP:포트 또는 온라인 주소", usrs->ipv4,
+  igInputTextWithHint("##ipv4_input", "IP:port or online address", usrs->ipv4,
                       MAX_IPV4_LEN + 1, ImGuiInputTextFlags_None, NULL, NULL);
   igSameLine(0,-1);
   igSetNextItemWidth(frame_height);
@@ -133,42 +136,44 @@ void ui_title_screen(tenv* env) {
   if(igBeginCombo("##recent_servers",NULL,ImGuiComboFlags_NoPreview)) {
     ntl_team_server team[8]; int team_count=ntl_team_servers(team,8);
     if(team_count) {
-      igSeparatorText("팀원이 있는 서버 (누르면 바로 접속)");
+      igSeparatorText("Teammate servers (click to join)");
       for(int i=0;i<team_count;i++) {
-        char label[260]; snprintf(label,sizeof(label),"%s  |  %d명: %s###team%d",team[i].address,team[i].count,team[i].names,i);
+        char address_label[300], label[500]; server_label(team[i].address,address_label,sizeof(address_label));
+        snprintf(label,sizeof(label),"%s  |  %d players: %s###team%d",address_label,team[i].count,team[i].names,i);
         if(igSelectable_Bool(label,!strcmp(usrs->ipv4,team[i].address),0,(ImVec2){0})) {
           ntl_join_server(env,team[i].address);
         }
       }
-      igSeparatorText("최근 서버");
+      igSeparatorText("Recent servers");
     }
-    igTextDisabled("서버  |  인원 (마지막 접속 기준)  |  핑      저장 %d/%d",recent_servers.count,SERVER_HISTORY_LIMIT);
+    igTextDisabled("Server  |  Players (last connection)  |  Ping      Saved %d/%d",recent_servers.count,SERVER_HISTORY_LIMIT);
     igSeparator();
     int forget=-1;
     for(int i=0;i<recent_servers.count;i++) {
       const char* address=recent_servers.addresses[i];
       server_status_request(address);
       server_status status; server_status_get(address,&status);
-      char population[80],ping[80],label[220];
+      char population[80],ping[80],label[500],address_label[300];
       long long age=status.players_at>0?(long long)time(NULL)-status.players_at:0;
       if(age<0) age=0;
-      if(status.players<0) snprintf(population,sizeof(population),"인원 미확인");
-      else if(age<60) snprintf(population,sizeof(population),"%d명 · %lld초 전",status.players,age);
-      else if(age<3600) snprintf(population,sizeof(population),"%d명 · %lld분 전",status.players,age/60);
-      else snprintf(population,sizeof(population),"%d명 · %lld시간 전",status.players,age/3600);
-      if(status.pending) snprintf(ping,sizeof(ping),"측정 중");
-      else if(status.failed) snprintf(ping,sizeof(ping),"응답 없음");
+      if(status.players<0) snprintf(population,sizeof(population),"Player count unknown");
+      else if(age<60) snprintf(population,sizeof(population),"%d players · %lld seconds ago",status.players,age);
+      else if(age<3600) snprintf(population,sizeof(population),"%d players · %lld minutes ago",status.players,age/60);
+      else snprintf(population,sizeof(population),"%d players · %lld hours ago",status.players,age/3600);
+      if(status.pending) snprintf(ping,sizeof(ping),"Measuring");
+      else if(status.failed) snprintf(ping,sizeof(ping),"No response");
       else if(status.ping_ms==0) snprintf(ping,sizeof(ping),"<1 ms");
-      else if(status.ping_ms>0) snprintf(ping,sizeof(ping),"%d ms%s",status.ping_ms,status.game_ping?" (게임)":"");
-      else snprintf(ping,sizeof(ping),"핑 미확인");
-      snprintf(label,sizeof(label),"%s  |  %s  |  %s###server",address,population,ping);
+      else if(status.ping_ms>0) snprintf(ping,sizeof(ping),"%d ms%s",status.ping_ms,status.game_ping?" (game)":"");
+      else snprintf(ping,sizeof(ping),"Ping unknown");
+      server_label(address,address_label,sizeof(address_label));
+      snprintf(label,sizeof(label),"%s  |  %s  |  %s###server",address_label,population,ping);
       igPushID_Int(i);
       // A button does not close the list, so several addresses can be removed in a row.
       if(igSmallButton("X")) forget=i;
-      if(igIsItemHovered(0)) igSetTooltip("이 서버를 목록에서 삭제");
+      if(igIsItemHovered(0)) ui_set_tooltip("Remove this server from the list");
       igSameLine(0,-1);
       if(igSelectable_Bool(label,!strcmp(usrs->ipv4,address),0,(ImVec2){0})) strcpy(usrs->ipv4,address);
-      if(igIsItemHovered(0)) igSetTooltip("핑: 이 주소의 /ptc 응답 3회 중앙값. 게임 중 핑과 차이 날 수 있습니다.\n인원: 마지막 접속 때 서버가 알려준 수. 플레이하면 갱신됩니다.");
+      if(igIsItemHovered(0)) ui_set_tooltip("Ping: median of 3 /ptc responses from this address. Gameplay ping may differ.\nPlayers: the last count reported by the server. Updated while playing.");
       igPopID();
     }
     if(forget>=0) {
@@ -178,18 +183,44 @@ void ui_title_screen(tenv* env) {
       if(server_history_forget(removed) && current)
         strcpy(usrs->ipv4,recent_servers.count?recent_servers.addresses[0]:"");
     }
-    if(!recent_servers.count) igTextDisabled("플레이한 서버가 여기에 저장됩니다.");
+    if(!recent_servers.count) igTextDisabled("Servers you play on are saved here.");
     igEndCombo();
   }
-  if(igIsItemHovered(0)) igSetTooltip("최근 서버 · 인원 · 핑");
+  if(igIsItemHovered(0)) ui_set_tooltip("Recent servers · Players · Ping");
   ui_server_browser(env,logo_size);
   igSpacing();
-  if (igButton("\uea1c Play", (ImVec2){logo_size,frame_height+10})) {
+  // Test harness only: SLITHER_AUTOPLAY=address presses Play once by itself.
+  static bool autoplayed;
+  const char* autoplay = autoplayed ? NULL : getenv("SLITHER_AUTOPLAY");
+  if (autoplay && *autoplay && strlen(autoplay) <= MAX_IPV4_LEN) strcpy(usrs->ipv4, autoplay);
+  autoplayed = true;
+  if (igButton("\uea1c Play", (ImVec2){logo_size,frame_height+10}) || (autoplay && *autoplay)) {
     usr->gdata.conn = CONNECTING;
     usr->gdata.curr_screen = PLAYING;
     glfwSetTime(0);
     server_connect(env);
   }
+  static bool favorite_star, favorite_failed;
+  static unsigned long long favorite_checked;
+  static char favorite_name[96];
+  const char* last_record = record_favorite_last();
+  unsigned long long now = GetTickCount64();
+  if (strcmp(favorite_name, last_record) || now - favorite_checked >= 1000) {
+    if (strcmp(favorite_name, last_record)) favorite_failed = false;
+    snprintf(favorite_name, sizeof(favorite_name), "%s", last_record);
+    favorite_star = record_favorite_starred();
+    favorite_checked = now;
+  }
+  igBeginDisabled(!*last_record);
+  if (igButton(favorite_star ? "★ Unstar last game" : "☆ Star last game", (ImVec2){logo_size})) {
+    favorite_failed = !record_favorite_toggle();
+    favorite_star = record_favorite_starred();
+  }
+  igEndDisabled();
+  if (igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ui_set_tooltip(*last_record ? "Recording: %s\nLinked to the manager's starred recordings." :
+                 "No saved game recording yet.", last_record);
+  if (favorite_failed) igTextColored((ImVec4){1,.6f,.3f,1}, "Could not save the star. Try again.");
   if (igButton("\ue90c Skin editor",
                (ImVec2){logo_size / 2 - style->ItemSpacing.x / 2}))
     usr->gdata.curr_screen = SKIN_EDITOR;

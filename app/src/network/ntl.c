@@ -1,4 +1,6 @@
+#include "../ui/tooltips.h"
 #include "../game/frame_pacer.h"
+#include "../game/video_export.h"
 #include "ntl.h"
 #include "../ui/skin_gradient.h"
 #include "server.h"
@@ -54,7 +56,7 @@ static ntl_reply visible, previous;
 static team_status_view roster;
 static team_membership membership;
 static unsigned revision;
-static char status[256]="팀 연결 안 됨", auth[513], team[513], prefix[9], draft[901];
+static char status[256]="Team disconnected", auth[513], team[513], prefix[9], draft[901];
 static wchar_t credentials_path[32768];
 static network_wait_state network_wait;
 static team_profiles profiles;
@@ -219,19 +221,19 @@ static DWORD WINAPI worker(void* unused) {
       if (body && parsed==0) {
         shared.reply=*reply; shared.updated=GetTickCount64(); failures=0;
         copy(shared.reply_server,sizeof(shared.reply_server),request.playing ? request.server : "");
-        copy(shared.status,sizeof(shared.status),reply->own_echo ? "NTL 연결 확인 · 4초마다 갱신" : "응답 수신 · 내 접속 확인 대기");
+        copy(shared.status,sizeof(shared.status),reply->own_echo ? "NTL connection verified · Refreshes every 4 seconds" : "Response received · Waiting for presence confirmation");
         if (request.message[0]) {
           bool echo=false;
           for(int i=0;i<reply->count;i++) if (!strcmp(reply->rows[i].nick,request.nick) && strstr(reply->rows[i].message,request.message)) echo=true;
-          copy(shared.status,sizeof(shared.status),echo ? "내 채팅의 서버 반영 확인" : "채팅 요청 완료 · 반영 여부 미확인");
+          copy(shared.status,sizeof(shared.status),echo ? "Chat message confirmed on server" : "Chat request completed · Delivery unconfirmed");
         }
       } else if (body && parsed==1) {
         shared.enabled=false;
         SecureZeroMemory(&shared.request,sizeof(shared.request));
-        copy(shared.status,sizeof(shared.status),"팀키 거절됨 · 두 키를 확인해 주세요");
+        copy(shared.status,sizeof(shared.status),"Team key rejected · Check both keys");
       } else {
         failures++;
-        snprintf(shared.status,sizeof(shared.status),request.message[0] ? "전송 결과 불명확 (%lu) · 자동 재전송 안 함" : "NTL 응답 오류 (%lu) · 다시 연결 중",error);
+        snprintf(shared.status,sizeof(shared.status),request.message[0] ? "Delivery uncertain (%lu) · No automatic resend" : "NTL response error (%lu) · Reconnecting",error);
       }
       shared.revision++;
     }
@@ -250,7 +252,7 @@ void ntl_init(void) {
   if(credential_store_path(credentials_path,32768) && credential_store_load_profiles(credentials_path,&profiles) && profiles.count) {
     const team_profile* p=&profiles.items[profiles.selected>=0 ? profiles.selected : 0];
     copy(auth,sizeof(auth),p->auth); copy(team,sizeof(team),p->team); copy(key_name,sizeof(key_name),p->name);
-    snprintf(key_status,sizeof(key_status),"저장된 팀키 %d개 · '%s' 선택됨",profiles.count,p->name);
+    snprintf(key_status,sizeof(key_status),"%d saved team keys · '%s' selected",profiles.count,p->name);
   }
   InitializeCriticalSection(&shared.lock);
   shared.stop=CreateEventW(NULL,TRUE,FALSE,NULL);
@@ -271,7 +273,7 @@ void ntl_init(void) {
   curl_global_init(CURL_GLOBAL_DEFAULT);              // before the worker thread uses curl
 #endif
   if(shared.stop && shared.wake && prefix[0]) shared.thread=CreateThread(NULL,0,worker,NULL,0,NULL);
-  if(!shared.thread) copy(status,sizeof(status),"NTL 통신 작업을 시작하지 못했습니다");
+  if(!shared.thread) copy(status,sizeof(status),"Could not start NTL network worker");
   QueryPerformanceFrequency(&frequency);
 #ifdef _WIN32
   timeBeginPeriod(1);
@@ -340,7 +342,7 @@ static void update_stats(void) {
 // A teammate's name as shown: their NTL nick without its 8-letter id ("이름 없음" when they have none).
 static void member_name(const char* nick,char* out,size_t cap) {
   ntl_plain(strlen(nick)>=8?nick+8:nick,out,cap);
-  if(!out[0]) copy(out,cap,"이름 없음");
+  if(!out[0]) copy(out,cap,"Unnamed");
 }
 static void read_snapshot(tenv* env) {
   if(!TryEnterCriticalSection(&shared.lock)) return;
@@ -380,7 +382,7 @@ static void read_snapshot(tenv* env) {
     if(!before) {
       char name[257],text[400]; member_name(m->nick,name,sizeof(name));
       bool here=!strcmp(m->server,env->usr->usrs.ipv4);
-      snprintf(text,sizeof(text),"SOS · %s%s",name,here ? " (같은 서버)" : m->server[0] ? " (다른 서버)" : "");
+      snprintf(text,sizeof(text),"SOS · %s%s",name,here ? " (same server)" : m->server[0] ? " (different server)" : "");
       toast_show(text,1,.4f,.35f,5);
     }
   }
@@ -406,7 +408,7 @@ static bool write_profiles(void) {
 static bool save_team_keys(void) {
   strip_spaces(auth); strip_spaces(team); trim(key_name);
   if(strlen(auth)<16 || strlen(team)<16) {
-    copy(key_status,sizeof(key_status),"저장하려면 인증키와 팀 ID를 모두 입력해 주세요 (붙여넣기 권장)");
+    copy(key_status,sizeof(key_status),"Enter both authentication key and team ID before saving. Pasting is recommended.");
     return false;
   }
   if(!strchr(team,'-') && strchr(auth,'-')) {      // pasted the other way round (the team ID has '-')
@@ -416,38 +418,38 @@ static bool save_team_keys(void) {
   int index=-1;
   for(int i=0;i<profiles.count;i++) if(key_name[0] && !strcmp(profiles.items[i].name,key_name)) index=i;
   if(index<0) {
-    if(profiles.count>=TEAM_PROFILE_MAX) { snprintf(key_status,sizeof(key_status),"팀키는 %d개까지 저장됩니다. 하나를 삭제해 주세요",TEAM_PROFILE_MAX); return false; }
+    if(profiles.count>=TEAM_PROFILE_MAX) { snprintf(key_status,sizeof(key_status),"At most %d team keys can be saved. Delete one first.",TEAM_PROFILE_MAX); return false; }
     index=profiles.count++;
-    if(!key_name[0]) snprintf(key_name,sizeof(key_name),"팀키 %d",index+1);
+    if(!key_name[0]) snprintf(key_name,sizeof(key_name),"Team key %d",index+1);
   }
   team_profile* p=&profiles.items[index];
   copy(p->name,sizeof(p->name),key_name); copy(p->auth,sizeof(p->auth),auth); copy(p->team,sizeof(p->team),team);
   profiles.selected=index;
-  if(write_profiles()) snprintf(key_status,sizeof(key_status),"'%s' 저장됨 · 저장된 팀키 %d개",key_name,profiles.count);
-  else copy(key_status,sizeof(key_status),"팀키 저장 실패 · 입력한 키는 저장되지 않았습니다");
+  if(write_profiles()) snprintf(key_status,sizeof(key_status),"'%s' saved · %d saved team keys",key_name,profiles.count);
+  else copy(key_status,sizeof(key_status),"Could not save team key. The entered key was not saved.");
   return true;
 }
 static void delete_team_keys(void) {
   int index=-1;
   for(int i=0;i<profiles.count;i++) if(!strcmp(profiles.items[i].name,key_name)) index=i;
-  if(index<0) { copy(key_status,sizeof(key_status),"삭제할 팀키를 목록에서 골라 주세요"); return; }
+  if(index<0) { copy(key_status,sizeof(key_status),"Select a team key to delete."); return; }
   char removed[65]; copy(removed,sizeof(removed),profiles.items[index].name);
   memmove(&profiles.items[index],&profiles.items[index+1],(size_t)(profiles.count-index-1)*sizeof(team_profile));
   profiles.count--; SecureZeroMemory(&profiles.items[profiles.count],sizeof(team_profile));
   profiles.selected=profiles.count ? (index<profiles.count ? index : profiles.count-1) : -1;
   fill_from_profile(profiles.selected);
-  if(write_profiles()) snprintf(key_status,sizeof(key_status),"'%s' 삭제됨 · 남은 팀키 %d개",removed,profiles.count);
-  else copy(key_status,sizeof(key_status),"팀키 파일을 고치지 못했습니다");
+  if(write_profiles()) snprintf(key_status,sizeof(key_status),"'%s' deleted · %d team keys remaining",removed,profiles.count);
+  else copy(key_status,sizeof(key_status),"Could not update the team key file");
 }
 static void choose_profile(int index) {
   fill_from_profile(index);
   if(index>=0 && index<profiles.count && profiles.selected!=index) { profiles.selected=index; write_profiles(); }
-  if(index>=0 && index<profiles.count) snprintf(key_status,sizeof(key_status),"'%s' 선택됨",profiles.items[index].name);
+  if(index>=0 && index<profiles.count) snprintf(key_status,sizeof(key_status),"'%s' selected",profiles.items[index].name);
 }
 static void connect_team(tuser_data* usr) {
   if(!shared.thread) return;
   strip_spaces(auth); strip_spaces(team);
-  if(strlen(auth)<16 || strlen(team)<16) { copy(status,sizeof(status),"인증키 · 팀 ID가 필요합니다"); return; }   // (no nickname needed: see team_identity)
+  if(strlen(auth)<16 || strlen(team)<16) { copy(status,sizeof(status),"Authentication key and team ID are required"); return; }   // (no nickname needed: see team_identity)
   save_team_keys();
   EnterCriticalSection(&shared.lock);
   copy(shared.request.auth,sizeof(shared.request.auth),auth); copy(shared.request.team,sizeof(shared.request.team),team);
@@ -456,15 +458,15 @@ static void connect_team(tuser_data* usr) {
   shared.enabled=true; shared.generation++; shared.updated=0; memset(&shared.reply,0,sizeof(shared.reply));
   LeaveCriticalSection(&shared.lock);
   active=true; memset(&visible,0,sizeof(visible)); memset(&previous,0,sizeof(previous)); memset(&roster,0,sizeof(roster)); updated=0; history_count=history_start=0;
-  SecureZeroMemory(auth,sizeof(auth)); SecureZeroMemory(team,sizeof(team)); copy(status,sizeof(status),"연결 확인 중"); SetEvent(shared.wake);
+  SecureZeroMemory(auth,sizeof(auth)); SecureZeroMemory(team,sizeof(team)); copy(status,sizeof(status),"Checking connection"); SetEvent(shared.wake);
 }
 static void disconnect_team(void) {
   EnterCriticalSection(&shared.lock); shared.enabled=false; shared.generation++; SecureZeroMemory(&shared.request,sizeof(shared.request)); LeaveCriticalSection(&shared.lock);
-  target_marker_clear_team(); active=demo=sos_on=false; visible.count=previous.count=0; memset(&roster,0,sizeof(roster)); updated=0; history_count=history_start=0; copy(status,sizeof(status),"팀 연결 안 됨"); SetEvent(shared.wake);
+  target_marker_clear_team(); active=demo=sos_on=false; visible.count=previous.count=0; memset(&roster,0,sizeof(roster)); updated=0; history_count=history_start=0; copy(status,sizeof(status),"Team disconnected"); SetEvent(shared.wake);
   fill_from_profile(profiles.selected);
 }
 static void team_key_list(const char* label) {
-  const char* preview=profiles.selected>=0 && profiles.selected<profiles.count ? profiles.items[profiles.selected].name : "저장된 팀키 없음";
+  const char* preview=profiles.selected>=0 && profiles.selected<profiles.count ? profiles.items[profiles.selected].name : "No saved team keys";
   igSetNextItemWidth(260);
   if(igBeginCombo(label,preview,0)) {
     for(int i=0;i<profiles.count;i++) {
@@ -475,25 +477,25 @@ static void team_key_list(const char* label) {
       }
       igPopID();
     }
-    if(!active && igSelectable_Bool("+ 새 팀키 입력",false,0,(ImVec2){0})) {
-      auth[0]=team[0]=key_name[0]=0; copy(key_status,sizeof(key_status),"이름 · 인증키 · 팀 ID를 넣고 저장하세요");
+    if(!active && igSelectable_Bool("+ Add team key",false,0,(ImVec2){0})) {
+      auth[0]=team[0]=key_name[0]=0; copy(key_status,sizeof(key_status),"Enter a name, authentication key and team ID, then save.");
     }
-    if(!profiles.count) igTextDisabled("저장하면 여기서 고를 수 있습니다");
+    if(!profiles.count) igTextDisabled("Saved keys appear here");
     igEndCombo();
   }
 }
 static void send_chat(void) {
   char encoded[5401];
-  if(!ntl_encode_chat(draft,encoded,sizeof(encoded))) { copy(status,sizeof(status),"채팅 내용을 확인해 주세요 (최대 900바이트)"); return; }
-  if(demo) { log_line("나 (시험)",draft); draft[0]=0; return; }
+  if(!ntl_encode_chat(draft,encoded,sizeof(encoded))) { copy(status,sizeof(status),"Check the message (maximum 900 bytes)"); return; }
+  if(demo) { log_line("Me (demo)",draft); draft[0]=0; return; }
   EnterCriticalSection(&shared.lock);
   if(shared.enabled) {
     size_t pending=strlen(shared.request.message),length=strlen(encoded);
     if(pending+length+(pending?4:0)<sizeof(shared.request.message)) {
       if(pending) strcat(shared.request.message,"<br>");
       strcat(shared.request.message,encoded); draft[0]=0;
-      copy(status,sizeof(status),"채팅 전송 중"); SetEvent(shared.wake);
-    } else copy(status,sizeof(status),"이전 메시지 전송을 기다려 주세요.");
+      copy(status,sizeof(status),"Sending message"); SetEvent(shared.wake);
+    } else copy(status,sizeof(status),"Wait for the previous message to finish sending.");
   }
   LeaveCriticalSection(&shared.lock);
 }
@@ -512,10 +514,10 @@ static void queue_message(const char* text) {
 bool ntl_sos(void) { return sos_on; }
 void ntl_clear_chat(void) { history_count=history_start=0; chat_at_bottom=true; }
 void ntl_toggle_sos(void) {
-  if(!active && !demo) { toast_show("SOS는 팀에 연결된 뒤 보낼 수 있습니다 (팀 / 화면 설정)",1,.75f,.4f,3); return; }
+  if(!active && !demo) { toast_show("Connect to a team before sending SOS (Team settings).",1,.75f,.4f,3); return; }
   sos_on=!sos_on;
   if(sos_on && native_prefs.sos_chat) queue_message("Help me!");     // NTL sends the same line
-  toast_show(sos_on ? "SOS 켜짐 · 팀원에게 빨간색으로 보입니다 (S S로 끄기)" : "SOS 꺼짐",sos_on ? 1 : .8f,sos_on ? .4f : .8f,sos_on ? .35f : .8f,2.5);
+  toast_show(sos_on ? "SOS active · Teammates see you in red (double-press S to stop)" : "SOS off",sos_on ? 1 : .8f,sos_on ? .4f : .8f,sos_on ? .35f : .8f,2.5);
   EnterCriticalSection(&shared.lock); SetEvent(shared.wake); LeaveCriticalSection(&shared.lock);
 }
 static void draw_team_minimap(tenv* env) {
@@ -545,8 +547,8 @@ static void draw_team_minimap(tenv* env) {
   if(hovered) {
     char name[257]; member_name(hovered->nick,name,sizeof(name));
     ImFont* font=usr->imgui_data.regular_font[FONT_SIZE_SMALL]; igPushFont(font,font->LegacySize);
-    igSetTooltip("%s%s\n점수 %d · %llu초 전%s",name,hovered->sos ? " · SOS" : "",hovered->score,
-      (unsigned long long)(age/1000),demo ? " · 시험 위치" : "");
+    ui_set_tooltip("%s%s\nScore %d · %llu seconds ago%s",name,hovered->sos ? " · SOS" : "",hovered->score,
+      (unsigned long long)(age/1000),demo ? " · Demo position" : "");
     igPopFont();
   }
 }
@@ -604,7 +606,7 @@ static __attribute__((unused)) void draw_net_stats(tenv* env) {
   int ping=playing && game->data.ping>0 ? game->data.ping : -1;
   char fps_text[24],ping_text[32];
   snprintf(fps_text,sizeof(fps_text),"%d FPS",fps);
-  if(ping>=0) snprintf(ping_text,sizeof(ping_text),"핑 %d ms",ping); else snprintf(ping_text,sizeof(ping_text),"핑 —");
+  if(ping>=0) snprintf(ping_text,sizeof(ping_text),"Ping %d ms",ping); else snprintf(ping_text,sizeof(ping_text),"Ping —");
   ImVec4 fps_color=fps>=55?(ImVec4){.55f,.95f,.6f,.95f}:fps>=30?(ImVec4){1,.85f,.35f,.95f}:(ImVec4){1,.45f,.4f,.95f};
   ImVec4 ping_color=ping<0?(ImVec4){1,1,1,.45f}:ping<80?(ImVec4){.55f,.95f,.6f,.95f}:ping<150?(ImVec4){1,.85f,.35f,.95f}:(ImVec4){1,.45f,.4f,.95f};
   ImFont* font=env->usr->imgui_data.regular_font[FONT_SIZE_SMALL];
@@ -629,23 +631,23 @@ static void draw_team_status(tenv* env) {
   igSetNextWindowSize((ImVec2){fminf(650,env->ctx->size[0]-24),250},ImGuiCond_FirstUseEver);
   igSetNextWindowSizeConstraints((ImVec2){320,120},(ImVec2){fmaxf(320,env->ctx->size[0]-24),fmaxf(120,env->ctx->size[1]-48)},NULL,NULL);
   igSetNextWindowBgAlpha(.76f);
-  bool open=igBegin("팀원 현황",&native_prefs.team_status,ImGuiWindowFlags_NoDocking);
+  bool open=igBegin("Team status",&native_prefs.team_status,ImGuiWindowFlags_NoDocking);
   if(open) {
     bool stale=!demo && (!active || !updated || GetTickCount64()-updated>10000);
-    if(demo) igTextColored((ImVec4){1,.8f,.35f,1},"오프라인 예시 · 실제 팀원/수치가 아닙니다");
-    else if(!active) igTextDisabled("팀 연결 안 됨 · F8 → 설정에서 연결하세요.");
-    else if(!updated) igTextDisabled("팀원 정보를 기다리는 중입니다.");
+    if(demo) igTextColored((ImVec4){1,.8f,.35f,1},"Offline demo · Not real teammates or measurements");
+    else if(!active) igTextDisabled("Team disconnected · Press F8 and open connection settings.");
+    else if(!updated) igTextDisabled("Waiting for teammate information.");
     else igTextColored(stale?(ImVec4){1,.65f,.3f,1}:(ImVec4){.6f,.9f,.75f,1},
-      "%d명 · 게임 중 %d명 · 서버 %d개 · %llu초 전 수신%s",roster.count,roster.playing,roster.servers,
-      (unsigned long long)((GetTickCount64()-updated)/1000),stale?" · 오래된 정보":"");
-    if(!active && !demo && igSmallButton("팀 연결 설정")) options_open=true;
+      "%d members · %d playing · %d servers · Updated %llu seconds ago%s",roster.count,roster.playing,roster.servers,
+      (unsigned long long)((GetTickCount64()-updated)/1000),stale?" · Stale information":"");
+    if(!active && !demo && igSmallButton("Team connection")) options_open=true;
     if(igBeginTable("team-status-table",5,ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_Resizable|ImGuiTableFlags_ScrollX|ImGuiTableFlags_ScrollY,
         (ImVec2){0,-igGetTextLineHeightWithSpacing()},0)) {
-      igTableSetupColumn("팀원",ImGuiTableColumnFlags_WidthFixed,130,0);
-      igTableSetupColumn("점수",ImGuiTableColumnFlags_WidthFixed,65,0);
+      igTableSetupColumn("Teammate",ImGuiTableColumnFlags_WidthFixed,130,0);
+      igTableSetupColumn("Score",ImGuiTableColumnFlags_WidthFixed,65,0);
       igTableSetupColumn("FPS",ImGuiTableColumnFlags_WidthFixed,50,0);
-      igTableSetupColumn("핑 (ms)",ImGuiTableColumnFlags_WidthFixed,70,0);
-      igTableSetupColumn("참가 서버 / 상태",ImGuiTableColumnFlags_WidthStretch,1,0);
+      igTableSetupColumn("Ping (ms)",ImGuiTableColumnFlags_WidthFixed,70,0);
+      igTableSetupColumn("Server / status",ImGuiTableColumnFlags_WidthStretch,1,0);
       igTableSetupScrollFreeze(0,1); igTableHeadersRow();
       int count=(active||demo)?roster.count:0;
       bool same_context=demo || (env->usr->gdata.conn==CONNECTED && !strcmp(visible_server,env->usr->usrs.ipv4));
@@ -653,8 +655,8 @@ static void draw_team_status(tenv* env) {
         const team_status_row* row=&roster.rows[i];
         igTableNextRow(0,0); igTableSetColumnIndex(0);
         ImVec4 color=stale?(ImVec4){.6f,.6f,.6f,1}:row->sos?(ImVec4){1,.45f,.4f,1}:row->same_server&&same_context?(ImVec4){.55f,.94f,.73f,1}:(ImVec4){.9f,.9f,.9f,1};
-        igTextColored(color,"%s%s%s",row->name,row->self?" (나)":"",row->sos?" · SOS":"");
-        if(igIsItemHovered(0)) igSetTooltip("%s%s",row->name,row->same_server&&same_context?" · 같은 게임 서버":"");
+        igTextColored(color,"%s%s%s",row->name,row->self?" (me)":"",row->sos?" · SOS":"");
+        if(igIsItemHovered(0)) ui_set_tooltip("%s%s",row->name,row->same_server&&same_context?" · Same game server":"");
         igTableSetColumnIndex(1); igText("%d",row->score);
         igTableSetColumnIndex(2); if(!stale && row->fps>=0) igText("%d",row->fps); else igTextDisabled("—");
         igTableSetColumnIndex(3); if(!stale && row->ping>=0) igText("%d",row->ping); else igTextDisabled("—");
@@ -664,19 +666,19 @@ static void draw_team_status(tenv* env) {
         if(!demo && !stale && !row->self && !row->menu && !here && joinable(row->server,address)) {
           igPushID_Int(i);
           igBeginDisabled(env->usr->gdata.conn==CONNECTING);
-          if(igSmallButton("참가")) ntl_join_server(env,row->server);
+          if(igSmallButton("Join")) ntl_join_server(env,row->server);
           igEndDisabled();
           if(igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            igSetTooltip(env->usr->gdata.conn==CONNECTED ? "지금 게임을 나가고 %s 서버로 들어갑니다" : "%s 서버로 들어갑니다",address);
+            ui_set_tooltip(env->usr->gdata.conn==CONNECTED ? "Leave this game and join %s" : "Join %s",address);
           igPopID();
           igSameLine(0,-1);
         }
-        igTextColored(color,"%s%s",row->menu?"메뉴 / 대기":row->server,here&&!row->self?" · 같은 서버":"");
-        if(igIsItemHovered(0)) igSetTooltip("%s",row->menu?"게임 참가 전 또는 메뉴 화면":row->server);
+        igTextColored(color,"%s%s",row->menu?"Menu / idle":row->server,here&&!row->self?" · Same server":"");
+        if(igIsItemHovered(0)) ui_set_tooltip("%s",row->menu?"Not in a game, or on the menu":row->server);
       }
       igEndTable();
     }
-    igTextDisabled("— 정보 없음/오래됨 · 초록: 같은 서버 · 참가: 그 팀원의 서버로 이동 · 창 이동/크기 조절 가능");
+    igTextDisabled("— Unknown / stale · Green: same server · Join: switch to teammate's server · Drag to move or resize");
   }
   capture_mouse|=igIsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
   igEnd();
@@ -709,8 +711,8 @@ static void draw_chat_line(ImFont* font,const chat_line* line) {
   }
   igDummy((ImVec2){width,y+line_height});
   if(igBeginPopupContextItem("copy-message",ImGuiPopupFlags_MouseButtonRight)) {
-    if(igMenuItem_Bool("메시지 복사",NULL,false,true)) igSetClipboardText(line->text);
-    if(igMenuItem_Bool("닉네임과 메시지 복사",NULL,false,true)) {
+    if(igMenuItem_Bool("Copy message",NULL,false,true)) igSetClipboardText(line->text);
+    if(igMenuItem_Bool("Copy nickname and message",NULL,false,true)) {
       char text[2400]; snprintf(text,sizeof(text),"%s %s %s",line->time,line->nick,line->text); igSetClipboardText(text);
     }
     igEndPopup();
@@ -731,8 +733,8 @@ static void draw_chat(tenv* env) {
   igBeginChild_Str("##team_messages",(ImVec2){0,-igGetFrameHeightWithSpacing()},0,0);
   igPopStyleColor(1);
   if(!history_count) {
-    igTextColored((ImVec4){.12f,.56f,1,1},"# %s",active?"팀 메시지를 기다리는 중입니다.":"팀 연결 안 됨 · 아래 …에서 설정");
-    igTextDisabled("입력창 클릭 · Enter 전송 · Esc 복귀");
+    igTextColored((ImVec4){.12f,.56f,1,1},"# %s",active?"Waiting for team messages.":"Team disconnected · Open settings with the button below");
+    igTextDisabled("Click to type · Enter sends · Esc returns");
   }
   for(int i=0;i<history_count;i++) {
     int slot=(history_start+i)%160;
@@ -751,12 +753,12 @@ static void draw_chat(tenv* env) {
   igEndDisabled();
   igSameLine(0,6);
   if(igButton("…",(ImVec2){32,0})) igOpenPopup_Str("chat-options",0);
-  if(igIsItemHovered(0)) igSetTooltip("%s",status);
+  if(igIsItemHovered(0)) ui_set_tooltip("%s",status);
   if(igBeginPopup("chat-options",0)) {
     igTextWrapped("%s",status);
-    if(igMenuItem_Bool("팀 연결 설정",NULL,false,true)) options_open=true;
-    if(igMenuItem_Bool("팀원 현황",NULL,native_prefs.team_status,true)) native_prefs.team_status=!native_prefs.team_status;
-    if(igMenuItem_Bool("채팅 숨기기","F8 / H H",false,true)) panel=false;
+    if(igMenuItem_Bool("Team connection",NULL,false,true)) options_open=true;
+    if(igMenuItem_Bool("Team status",NULL,native_prefs.team_status,true)) native_prefs.team_status=!native_prefs.team_status;
+    if(igMenuItem_Bool("Hide chat","F8 / H H",false,true)) panel=false;
     igEndPopup();
   }
   capture_mouse|=typing || igIsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
@@ -804,11 +806,11 @@ void ntl_frame(tenv* env) {
   }
   if(!native_settings_open) draw_team_minimap(env);
   if(sos_on && game->curr_screen==PLAYING) {      // own SOS: a red badge at the top
-    ImFont* f=usr->imgui_data.regular_font[FONT_SIZE_SMALL]; const char* t="SOS 보내는 중 · S S로 끄기";
+    ImFont* f=usr->imgui_data.regular_font[FONT_SIZE_SMALL]; const char* t="SOS active · Double-press S to stop";
     ImVec2 ts; igPushFont(f,f->LegacySize); igCalcTextSize(&ts,t,NULL,false,-1); igPopFont();
     float x=env->ctx->size[0]/2.0f-ts.x/2, y=14;
     ImDrawList* d=igGetForegroundDrawList_ViewportPtr(NULL);
-    float pulse=.75f+.25f*sinf((float)glfwGetTime()*5);
+    float pulse=.75f+.25f*sinf((float)game_time()*5);
     ImDrawList_AddRectFilled(d,(ImVec2){x-10,y-4},(ImVec2){x+ts.x+10,y+ts.y+4},igColorConvertFloat4ToU32((ImVec4){.8f,.1f,.1f,.85f*pulse}),6,0);
     ImDrawList_AddText_FontPtr(d,f,f->LegacySize,(ImVec2){x,y},0xffffffff,t,NULL,0,NULL);
   }
@@ -821,9 +823,9 @@ void ntl_frame(tenv* env) {
   if(usr->usrs.hotkeys[HOTKEY_HUD].active) {
     igSetNextWindowPos((ImVec2){12,12},ImGuiCond_Always,(ImVec2){0});
     igSetNextWindowBgAlpha(0.65f);
-    igBegin("성능",NULL,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoSavedSettings);
-    igText("%.0f FPS  |  느린 1%% %.1f ms  |  핑 %d ms",average>0 ? 1000/average : 0,p99,game->conn==CONNECTED ? game->data.ping : 0);
-    if(igButton(panel ? "F8 · 채팅 닫기" : "F8 · 팀 채팅",(ImVec2){0})) panel=!panel;
+    igBegin("Performance",NULL,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoSavedSettings);
+    igText("%.0f FPS  |  Slowest 1%% %.1f ms  |  Ping %d ms",average>0 ? 1000/average : 0,p99,game->conn==CONNECTED ? game->data.ping : 0);
+    if(igButton(panel ? "F8 · Close chat" : "F8 · Team chat",(ImVec2){0})) panel=!panel;
     capture_mouse|=igIsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
     igEnd();
   }
@@ -831,38 +833,38 @@ void ntl_frame(tenv* env) {
   if(options_open) {
     igSetNextWindowPos((ImVec2){12,90},ImGuiCond_FirstUseEver,(ImVec2){0});
     igSetNextWindowSize((ImVec2){470,min(760,env->ctx->size[1]-110)},ImGuiCond_Always);
-    if(igBegin("팀 연결 설정",&options_open,ImGuiWindowFlags_NoDocking)) {
+    if(igBegin("Team connection",&options_open,ImGuiWindowFlags_NoDocking)) {
       igTextWrapped("%s",status);
-      if(updated) igText("마지막 응답: %llu초 전%s",(GetTickCount64()-updated)/1000,GetTickCount64()-updated>10000 ? " · 위치가 오래됨" : "");
+      if(updated) igText("Last response: %llu seconds ago%s",(GetTickCount64()-updated)/1000,GetTickCount64()-updated>10000 ? " · Stale position" : "");
       team_key_user=usr;
       if(!active && !demo) {
-        igSeparatorText("팀키 (NTL처럼 여러 개 저장)");
-        team_key_list("저장된 팀키");
+        igSeparatorText("Team keys");
+        team_key_list("Saved team keys");
         igSetNextItemWidth(260);
-        igInputTextWithHint("이름","예: 팀 이름 / 키 주인",key_name,sizeof(key_name),0,NULL,NULL);
+        igInputTextWithHint("Name","Team name / key owner",key_name,sizeof(key_name),0,NULL,NULL);
         igSetNextItemWidth(260);
-        igInputText("인증키",auth,sizeof(auth),ImGuiInputTextFlags_Password,NULL,NULL);
+        igInputText("Authentication key",auth,sizeof(auth),ImGuiInputTextFlags_Password,NULL,NULL);
         igSetNextItemWidth(260);
-        igInputText("팀 ID",team,sizeof(team),ImGuiInputTextFlags_Password,NULL,NULL);
+        igInputText("Team ID",team,sizeof(team),ImGuiInputTextFlags_Password,NULL,NULL);
 #ifdef _WIN32
-        igTextWrapped("이 Windows 계정에 암호화해 보관합니다. 같은 이름으로 저장하면 그 팀키를 바꿉니다.");
+        igTextWrapped("Encrypted for this Windows account. Saving with the same name replaces that team key.");
 #else
-        igTextWrapped("이 사용자 계정만 읽을 수 있는 파일에 보관합니다. 같은 이름으로 저장하면 그 팀키를 바꿉니다.");
+        igTextWrapped("Stored in a file readable only by this account. Saving with the same name replaces that team key.");
 #endif
-        if(igButton("저장",(ImVec2){0})) save_team_keys();
+        if(igButton("Save",(ImVec2){0})) save_team_keys();
         igSameLine(0,-1);
         igBeginDisabled(!profiles.count);
-        if(igButton("삭제",(ImVec2){0})) delete_team_keys();
+        if(igButton("Delete",(ImVec2){0})) delete_team_keys();
         igEndDisabled();
         igSameLine(0,-1);
-        if(igButton("팀 연결",(ImVec2){0})) connect_team(usr);
+        if(igButton("Connect team",(ImVec2){0})) connect_team(usr);
 
       } else {
         if(!demo && profiles.selected>=0 && profiles.selected<profiles.count) {
-          igText("연결된 팀키: %s",profiles.items[profiles.selected].name);
-          if(profiles.count>1) { team_key_list("다른 팀키로 바꾸기"); igSetItemTooltip("고르면 지금 팀 연결을 끊고 그 팀키로 다시 연결합니다."); }
+          igText("Connected team key: %s",profiles.items[profiles.selected].name);
+          if(profiles.count>1) { team_key_list("Switch team key"); ui_set_item_tooltip("Selecting a key disconnects the current team and connects with the selected key."); }
         }
-        if(igButton(demo ? "시험 종료" : "팀 연결 끊기",(ImVec2){0})) disconnect_team();
+        if(igButton(demo ? "End demo" : "Disconnect team",(ImVec2){0})) disconnect_team();
       }
       if(key_status[0]) igTextWrapped("%s",key_status);
       capture_mouse|=igIsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
@@ -874,134 +876,199 @@ void ntl_frame(tenv* env) {
 
 void ntl_display_settings(tenv* env) {
   tuser_data* usr=env->usr;
-  igSeparatorText("표시 / 스킨");
-  igCheckbox("팀원 현황 표시",&native_prefs.team_status);
-  if(igCollapsingHeader_TreeNodeFlags("이미지 태그 / cosmetic",0)) personal_tag_controls(env);
-  if(igCollapsingHeader_TreeNodeFlags("특별한 스킨",0)) fire_skin_controls();
-  igSeparator();
-  if(igCollapsingHeader_TreeNodeFlags("이름 색상",0)) {
-    igCheckbox("팀원 닉네임 강조(팀 색 + 반짝임) · Ctrl+F3",&native_prefs.team_name_emphasis);
-    igSetItemTooltip("NTL 팀원 이름에 어두운 배경과 팀 색 테두리·표식을 표시합니다. 점수와 상대 이름은 그대로입니다.");
-    igCheckbox("이름 단일 색 · Ctrl+F11",&native_prefs.uniform_names);
+  igCheckbox("No mod visuals",&native_prefs.no_mod_visuals);
+  igTextWrapped("Use base-game body textures, food effects, backgrounds and panel decoration. The main menu, controls, recording, replay and helper information remain available. Turning this off restores your appearance settings.");
+  igSeparatorText("Appearance");
+  if(igCollapsingHeader_TreeNodeFlags("Name colors",0)) {
+    igCheckbox("Uniform name colors · Ctrl+F11",&native_prefs.uniform_names);
     igBeginDisabled(!native_prefs.uniform_names);
     igSetNextItemWidth(180);
-    igColorEdit3("기본 이름 색",native_prefs.name_color,ImGuiColorEditFlags_NoInputs);
-    igSetNextItemWidth(180);
-    igColorEdit3("팀원 이름 색",native_prefs.team_name_color,ImGuiColorEditFlags_NoInputs);
-    igTextWrapped("일반 이름은 기본 색, NTL 팀원의 이름 전체만 팀원 색으로 표시합니다. 팀 연결이 필요하며 설정은 자동 저장됩니다.");
-    float* base=native_prefs.name_color; float* ally=native_prefs.team_name_color;
-    igTextColored((ImVec4){base[0],base[1],base[2],1},"일반 플레이어 10.0K");
-    igTextColored((ImVec4){ally[0],ally[1],ally[2],1},"팀원 닉네임"); igSameLine(0,0);
-    igTextColored((ImVec4){base[0],base[1],base[2],1}," 10.0K");
+    igColorEdit3("Default name color",native_prefs.name_color,ImGuiColorEditFlags_NoInputs);
+    igTextWrapped("Teammate colors are configured in the Team tab. Settings are saved automatically.");
+    float* base=native_prefs.name_color;
+    igTextColored((ImVec4){base[0],base[1],base[2],1},"Player 10.0K");
     igEndDisabled();
   }
-  igCheckbox("지렁이 외곽선 강조 · Ctrl+F10",&native_prefs.snake_outline);
-  igCheckbox("내 머리 앞 기준점 · Ctrl+F12",&native_prefs.head_point);
-  igSetItemTooltip("내 머리 앞 중앙을 표시합니다. 서버의 정확한 사망 판정 범위를 나타내지는 않습니다.");
-  igCheckbox("사망 순간 화면 정지 · Ctrl+F4",&native_prefs.death_freeze);
-  igSetItemTooltip("켜면 사망 알림 직전의 게임 화면을 유지합니다. 자동 재시작보다 우선하며 R로 다시 시작, Esc로 메뉴에 돌아갑니다.");
-  igSeparatorText("벽 상태");
-  igCheckbox("벽 색으로 상태 표시 (줄어듦 빨강 · 멈춤 주황 · 넓어짐 초록)",&native_prefs.wall_semaphore);
-  igSetItemTooltip("NTL의 Dynamic border semaphore와 같습니다. 벽이 움직이는 서버에서 벽 선 색으로\n줄어드는지(빨강), 멈췄는지(주황), 넓어지는지(초록) 보여줍니다.\n벽이 움직이지 않는 서버에서는 벽 색이 그대로입니다.");
-  igCheckbox("유리 벽 (흐리게)",&native_prefs.glass_border);
-  igSetItemTooltip("NTL의 Glass Border: 벽 선과 바깥을 흐리게 그립니다.");
-  igSeparatorText("줌 · 스크린샷");
+  igCheckbox("Highlight snake outlines · Ctrl+F10",&native_prefs.snake_outline);
+  igCheckbox("Head reference point · Ctrl+F12",&native_prefs.head_point);
+  ui_set_item_tooltip("Mark the center in front of your head. This does not show the server's exact collision boundary.");
+  igSeparatorText("Border display");
+  igCheckbox("Border status colors",&native_prefs.wall_semaphore);
+  ui_set_item_tooltip("Dynamic border colors: red while shrinking, orange while stopped, green while expanding.\nServers without a moving border keep the normal border color.");
+  igCheckbox("Translucent border",&native_prefs.glass_border);
+  ui_set_item_tooltip("Draw the border and the area outside it with reduced opacity.");
+  igSeparatorText("Camera and screenshots");
   igSetNextItemWidth(200);
-  igSliderFloat("시작 줌",&native_prefs.start_zoom,.2f,3,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-  igSetItemTooltip("게임을 시작할 때마다 이 줌으로 시작합니다 (1.00 = 기본, 작을수록 멀리 봄).\n플레이 중 X를 누르면 이 줌으로 돌아갑니다. 휠과 M/N으로 바꾸는 것은 그대로입니다.");
-  igTextWrapped("Z: 스크린샷 (게임 폴더의 screenshots에 PNG로 저장)");
-  igSeparatorText("그래픽 (7 두 번으로 바꾸기)");
-  { static const char* modes[]={"기본 스킨","스킨 없음 (단색)","고대비 스킨"};
-    igSetNextItemWidth(200); igCombo_Str_arr("지렁이 그래픽",&native_prefs.skin_mode,modes,3,-1); }
-  igSetItemTooltip("NTL Graphics 와 High visibility skins:\n스킨 없음 · 지렁이마다 스킨 대신 한 가지 색으로 그려 몸이 잘 구별됩니다.\n고대비 · 스킨 무늬를 더 밝고 선명하게 그립니다.");
-  igCheckbox("내 지렁이는 원래 스킨 유지",&native_prefs.keep_own_skin);
-  igSetNextItemWidth(200);
-  igSliderFloat("다른 지렁이 불투명도",&native_prefs.others_opacity,.15f,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-  igSetItemTooltip("1.00이면 그대로, 낮추면 다른 지렁이 몸이 반투명해져 뒤의 먹이와 몸이 보입니다.");
-  igSeparatorText("성능 / 해상도");
-  const char* choices[]={"60 FPS (기본)","120 FPS","제한 없음"};
-  igTextUnformatted(env->ctx->present_mode==VK_PRESENT_MODE_MAILBOX_KHR ? "화면 찢어짐 방지 · 저지연" : "화면 찢어짐 방지 · 동기화",NULL);
-  igSetNextItemWidth(200); igCombo_Str_arr("FPS · Ctrl+F5",&cap_choice,choices,3,-1);
-  const char* scales[]={"100% · 선명하게","75% · 기본","50% · 가볍게"};
-  igSetNextItemWidth(200);
-  if(igCombo_Str_arr("해상도 · Ctrl+F6",&scale_choice,scales,3,-1)) {
-    const float factors[]={1,0.75f,0.5f}; usr->render_scale=factors[scale_choice];
+  igSliderFloat("Starting zoom",&native_prefs.start_zoom,.2f,3,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+  ui_set_item_tooltip("Start every game at this zoom (1.00 is default; lower values zoom out).\nPress X to restore it. The wheel and M/N still adjust zoom manually.");
+  igCheckbox("Threat zoom while holding Q",&native_prefs.threat_zoom);
+  ui_set_item_tooltip("Zoom in for nearby threats and out for threats from several directions. Release Q to restore your zoom.\nManual wheel, M/N or X input pauses automatic zoom for 3 seconds. Applies only while playing directly.");
+  igTextWrapped("Z: Save a PNG screenshot in the game's screenshots folder.");
+  igSeparatorText("Snake graphics (double-press 7 to cycle)");
+  igCheckbox("Hide food, including moving food",&native_prefs.hide_food);
+  ui_set_item_tooltip("Hide food rendering. The green Battle Dome border remains visible. Eating and game rules are unchanged.");
+  if(igCollapsingHeader_TreeNodeFlags("Food appearance",0)) {
+    if(native_prefs.hide_food) igTextWrapped("Food is hidden. Disable Hide food to see these effects.");
+    const char* food_styles[]={"Original","Gem","Neon","Pastel"};
+    igSetNextItemWidth(230);
+    igCombo_Str_arr("Style##food_style",&native_prefs.food_style,food_styles,4,-1);
+    igBeginDisabled(native_prefs.food_style==0);
+    igCheckbox("Custom food color",&native_prefs.food_custom_color);
+    if(native_prefs.food_custom_color) igColorEdit3("Color##food_tint",native_prefs.food_tint,ImGuiColorEditFlags_None);
+    else igTextWrapped("Use each food item's original color.");
+    igSetNextItemWidth(200);
+    igSliderFloat("Size##food_size",&native_prefs.food_size,.25f,3,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
+    igSetNextItemWidth(200);
+    igSliderFloat("Brightness##food_brightness",&native_prefs.food_brightness,.25f,3,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
+    igEndDisabled();
+    if(igButton("Reset food appearance",(ImVec2){0})) {
+      native_prefs.food_style=0; native_prefs.food_custom_color=false;
+      native_prefs.food_size=native_prefs.food_brightness=1;
+      native_prefs.food_tint[0]=.4f;native_prefs.food_tint[1]=.85f;native_prefs.food_tint[2]=1;
+    }
+    igTextWrapped("Applies to ordinary and moving food. Size multiplies the mode's food scale. The Battle Dome border and eating range are unchanged.");
   }
-  if(igButton("가벼운 그래픽 · Ctrl+F7",(ImVec2){0})) ntl_lightweight_settings(&usr->usrs);
-  igText("최근 %d프레임 중 33ms 초과: %d",sample_count,slow_frames);
-  igPlotLines_FloatPtr("##frametimes",samples,sample_count,sample_count==600 ? sample_next : 0,"프레임 간격 (ms)",0,70,(ImVec2){-1,60},sizeof(float));
+  igCheckbox("Opponent record colors",&native_prefs.duel_skin);
+  ui_set_item_tooltip("Nickname-based encounters from this session. After at least 3 encounters, more deaths means red; more kills means green.\nIntensity = |kills - deaths| / (kills + deaths). Ties, fewer than 3 encounters and unnamed snakes appear gray.\nApplies to opponent bodies and boost glow. Your skin is unchanged. Identical nicknames cannot be distinguished.");
+  { static const char* modes[]={"Original skins","Solid colors","High-contrast skins"};
+    igSetNextItemWidth(200); igCombo_Str_arr("Snake graphics",&native_prefs.skin_mode,modes,3,-1); }
+  ui_set_item_tooltip("Solid colors replace each snake's pattern with a single color.\nHigh contrast makes skin patterns brighter and clearer.");
+  igCheckbox("Keep my original skin",&native_prefs.keep_own_skin);
+  igSetNextItemWidth(200);
+  igSliderFloat("Opponent opacity",&native_prefs.others_opacity,.15f,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+  ui_set_item_tooltip("1.00 is fully opaque. Lower values make other snakes translucent, revealing food and bodies behind them.");
 
 }
 
 void ntl_gameplay_settings(tenv* env) {
   game_data* game=&env->usr->gdata;
-  igSeparatorText("안전 벽 (Safewall)");
-  igCheckbox("안전 벽",&native_prefs.safe_wall);
-  igSetItemTooltip("NTL의 Safewall과 같은 방식입니다. 벽 가까이에서 마우스가 맵 밖을 가리키면\n벽 안쪽의 안전한 원 위의 점으로 방향을 돌려 벽을 따라 미끄러지게 합니다.\n마우스를 맵 안쪽으로 두거나, 정확히 바깥쪽(±9도)을 가리키면 마우스대로 움직입니다.\n봇(T)이 켜져 있으면 봇이 벽을 피합니다. 벽을 따라 돌리는 동안 아래 표시가 주황색이 됩니다.");
+  igCheckbox("Freeze on death · Ctrl+F4",&native_prefs.death_freeze);
+  ui_set_item_tooltip("Hold the last game frame before the death notification. Overrides automatic restart. R restarts; Esc returns to the menu.");
+
+  igSeparatorText("Safewall");
+  igCheckbox("Enable Safewall",&native_prefs.safe_wall);
+  ui_set_item_tooltip("Near the border, pointing outside the map steers toward a safe circle inside the border.\nPoint inside the map or almost directly outward (within 9 degrees) to retain manual steering.\nWhen the bot is enabled, it handles border avoidance. The indicator turns orange while following the border.");
   igBeginDisabled(!native_prefs.safe_wall);
-  igText("방식"); igSameLine(0,-1);
-  if(igRadioButton_Bool("1 · 마우스 위치",native_prefs.safe_wall_script==1)) native_prefs.safe_wall_script=1;
-  igSetItemTooltip("NTL 방식 1: 머리에서 마우스 쪽 0.78 거리의 점이 벽 밖이면, 벽 원 위의 가장 가까운 점으로 갑니다.\n벽 50 안쪽에서만 동작합니다.");
+  igText("Method"); igSameLine(0,-1);
+  if(igRadioButton_Bool("1 · Mouse position",native_prefs.safe_wall_script==1)) native_prefs.safe_wall_script=1;
+  ui_set_item_tooltip("Method 1: if the point 78 percent of the way from head to mouse is outside the border, steer toward the nearest border-circle point.\nActive within 50 units of the border.");
   igSameLine(0,-1);
-  if(igRadioButton_Bool("2 · 속도·각도·굵기 (NTL 기본)",native_prefs.safe_wall_script==2)) native_prefs.safe_wall_script=2;
-  igSetItemTooltip("NTL 방식 2 (기본): 속도·회전 반경·벽을 향한 각도로 미리 돌기 시작하고,\n앞쪽 일정 거리에서 안전 원과 만나는 점 중 마우스에 가까운 쪽으로 갑니다. 벽 500 안쪽에서 동작합니다.");
-  igCheckbox("벽과 거리 직접 정하기",&native_prefs.safe_wall_tight);
-  igSetItemTooltip("켜면 아래 거리만큼 벽 안쪽으로 붙여 탑니다(두 방식 모두). 끄면 NTL의 벽 오프셋을 씁니다.");
+  if(igRadioButton_Bool("2 · Speed, angle and size (default)",native_prefs.safe_wall_script==2)) native_prefs.safe_wall_script=2;
+  ui_set_item_tooltip("Method 2: anticipate turns using speed, turning radius and approach angle.\nChoose the look-ahead intersection with the safe circle closest to the mouse. Active within 500 units of the border.");
+  igCheckbox("Custom border distance",&native_prefs.safe_wall_tight);
+  ui_set_item_tooltip("Follow the border at the distance below with either method. When disabled, use the border offset.");
   igBeginDisabled(!native_prefs.safe_wall_tight);
   igSetNextItemWidth(200);
-  igSliderFloat("벽과 거리",&native_prefs.safe_wall_distance,0,20,"%.1f",ImGuiSliderFlags_AlwaysClamp);
-  igSetItemTooltip("머리 중심이 벽선에서 이만큼 안쪽을 따라갑니다 (기본 1 = 완전 밀착, 몸이 벽선에 겹쳐 보임).\n0에 가까울수록 붙고, 핑이 높아 벽에 죽으면 올리세요. NTL 오프셋 -10은 3, 0은 7, 10은 11과 비슷합니다.\nCtrl+클릭하면 숫자를 직접 입력할 수 있습니다.");
+  igSliderFloat("Border distance",&native_prefs.safe_wall_distance,0,20,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+  ui_set_item_tooltip("Distance of the head center inside the border. Default 1 follows closely and may look overlapped.\nLower values hug the border. Increase this if high ping causes deaths. Offsets -10, 0 and 10 roughly correspond to distances 3, 7 and 11.\nCtrl-click to enter a number.");
   igEndDisabled();
   igBeginDisabled(native_prefs.safe_wall_tight);
   igSetNextItemWidth(160);
-  igSliderInt("벽 오프셋",&native_prefs.safe_wall_offset,-10,10,"%d",ImGuiSliderFlags_AlwaysClamp);
+  igSliderInt("Border offset",&native_prefs.safe_wall_offset,-10,10,"%d",ImGuiSliderFlags_AlwaysClamp);
   igEndDisabled();
-  igSetItemTooltip("NTL의 Border assist offset과 같습니다 (기본 0, 방식 2에 적용).\n벽에 자주 죽으면 올려서 조금 더 떨어지게, 핑이 아주 낮으면 내려서 더 붙게 하세요.\n-10이면 벽에서 3, 0이면 7, 10이면 11만큼 안쪽을 지나갑니다.");
+  ui_set_item_tooltip("Border assist offset (default 0, method 2).\nIncrease to stay farther from the border; decrease for a tighter path with low ping.\nOffsets -10, 0 and 10 roughly correspond to distances 3, 7 and 11 inside the border.");
   igEndDisabled();
-  igSeparatorText("몸 붙기 (E 누르는 동안)");
+  igSeparatorText("Body following (hold E)");
   igSetNextItemWidth(200);
-  igSliderFloat("히트박스까지 거리",&native_prefs.hug_gap,0,30,"%.1f",ImGuiSliderFlags_AlwaysClamp);
-  igSetItemTooltip("E를 누르고 있는 동안 가장 가까운 적(팀원 제외)의 몸을 따라, 지금 가는 방향으로 히트박스에 붙어서 갑니다.\n죽는 판정은 내 머리 앞쪽 끝(코)이 상대 몸 반지름 안에 들어갈 때뿐이라, 옆으로 나란히 갈 때는\n머리 중심을 상대 몸 반지름 바로 바깥에 두어 화면에서는 몸이 겹쳐 보입니다.\n이 값은 코와 상대 히트박스 사이 거리입니다 (기본 1). 꼬리 끝에서는 돌아서 반대쪽으로 붙고,\n머리 쪽 끝에서는 머리 옆을 따라 계속 갑니다. 벽 가까이에서는 안전 벽이 우선합니다. 봇(T)이 켜져 있으면 쓰지 않습니다.\nCtrl+클릭으로 숫자를 직접 넣을 수 있습니다.");
-  igSeparatorText("봇 (T 두 번으로 켜고 끔)");
-  igCheckbox("스마트 봇 · B 두 번",&native_prefs.bot_smart);
-  igSetItemTooltip("켜면 NTL처럼 먹이를 먹으며 자라다가, 아래 길이가 되면 몸을 말아 자기 몸을 따라 돕니다.\n끄면 길이와 상관없이 바로 자기 몸을 따라 돕니다.");
+  igSliderFloat("Collision boundary gap",&native_prefs.hug_gap,0,30,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+  ui_set_item_tooltip("Hold E to follow the nearest opponent's body, excluding teammates, in your current direction.\nThe nose must enter the opponent's body radius for a collision. Side-by-side bodies may therefore look overlapped.\nThis value is the nose-to-body gap (default 1). Turn back at the tail; continue along the head's side at the other end.\nSafewall takes priority near the border. Disabled while the bot is active. Ctrl-click to enter a number.");
+  igSeparatorText("Autopilot (double-press T)");
+  igCheckbox("Smart autopilot · Double-press B",&native_prefs.bot_smart);
+  ui_set_item_tooltip("Grow by eating until the target length, then coil and follow your own body.\nWhen disabled, start circling immediately regardless of length.");
   igSetNextItemWidth(140);
-  if(igInputInt("봇 길이",&native_prefs.bot_length,100,1000,0)) native_prefs.bot_length=native_prefs.bot_length<100?100:native_prefs.bot_length>50000?50000:native_prefs.bot_length;
-  igSetItemTooltip("스마트 봇이 자라기를 멈추고 돌기 시작하는 길이입니다 (NTL 기본값 2000).");
-  igCheckbox("느린 경로면 다시 접속",&native_prefs.path_retry);
-  if(igIsItemHovered(0)) igSetTooltip("접속 직후 왕복 시간이 그 서버의 가장 빠른 값보다 12ms 넘게 느리면 끊고 다시 연결합니다 (최대 3번).\n접속 횟수가 늘어나므로 서버가 연속 접속을 거부할 수 있습니다. 기본은 꺼짐입니다.");
-  igCheckbox("플레이 중 Wi-Fi 주변 검색 중지",&native_prefs.wifi_low_latency);
-  if(igIsItemHovered(0)) igSetTooltip("Wi-Fi가 주변 채널을 훑는 동안 생기는 주기적인 핑 급등을 줄입니다.\n플레이 화면에서만 적용되고 메뉴로 나가거나 종료하면 원래대로 돌아갑니다.\n유선 연결이나 지원하지 않는 어댑터에서는 아무 일도 하지 않습니다.");
-  igTextWrapped("타겟: Backspace 두 번 → 상대 머리 위 숫자/문자. 같은 서버의 NTL 팀에 공유됩니다(약 4초 갱신). Delete는 내 표시/재전송을 해제하며, 팀 표적은 마지막 목격 후 5분에 만료됩니다.");
-  if(!death_review.frozen && game->conn==CONNECTED && game->data.follow_view && igButton("타겟 선택",(ImVec2){0})) {
+  if(igInputInt("Target length",&native_prefs.bot_length,100,1000,0)) native_prefs.bot_length=native_prefs.bot_length<100?100:native_prefs.bot_length>50000?50000:native_prefs.bot_length;
+  ui_set_item_tooltip("Length at which smart autopilot stops growing and starts circling (default 2000).");
+  igCheckbox("Reconnect on a slow route",&native_prefs.path_retry);
+  if(igIsItemHovered(0)) ui_set_tooltip("After connecting, retry if round-trip time is over 12 ms slower than the fastest observed for this server (up to 3 attempts).\nAdditional connections may trigger server limits. Disabled by default.");
+  igCheckbox("Pause Wi-Fi scanning during play",&native_prefs.wifi_low_latency);
+  if(igIsItemHovered(0)) ui_set_tooltip("Reduce periodic ping spikes caused by scanning nearby Wi-Fi channels.\nAllow scans again when signal quality is weak. Apply only while playing and restore scanning in menus or on exit.\nHas no effect on wired connections or unsupported adapters.");
+  igTextWrapped("Target: double-press Backspace, then type the head's number or letter. Shared with teammates on the same server about every 4 seconds. Delete clears your marker and relay. Team targets expire 5 minutes after the last sighting.");
+  if(!death_review.frozen && game->conn==CONNECTED && game->data.follow_view && igButton("Select target",(ImVec2){0})) {
     target_marker_input(env,true); native_settings_open=false; options_open=false;
   }
-  igSeparatorText("SOS (플레이 중 S 두 번)");
-  igText("지금: %s",sos_on ? "SOS 보내는 중" : "꺼짐"); igSameLine(0,-1);
-  igBeginDisabled(!active && !demo);
-  if(igButton(sos_on ? "SOS 끄기" : "SOS 보내기",(ImVec2){0})) ntl_toggle_sos();
+
+}
+
+
+void ntl_performance_settings(tenv* env) {
+  tuser_data* usr=env->usr;
+  if(igCheckbox("Strict VSync", &usr->usrs.vsync)) {
+    env->config.vsync=usr->usrs.vsync;
+    twindow_request_refresh(env->wnd);
+  }
+  ui_set_item_tooltip("Unchecked favors low latency without tearing. Checked favors steady presentation.");
+  igSeparatorText("Performance and resolution");
+  igCheckbox("GPU saving mode (reduced effects, 60 FPS)",&native_prefs.gpu_saving);
+  ui_set_item_tooltip("Reduce outlines, shadows, boost glow, skin and image decorations, death effects and food sparkle.\nKeep resolution, bodies, eyes, skin colors, backgrounds, controls and recording.\nMaintain 60 frames per second even when another window has focus. Turning this off restores your effects and frame limit.");
+  const char* choices[]={"60 FPS","120 FPS","Unlimited"};
+  igTextUnformatted(env->ctx->present_mode==VK_PRESENT_MODE_MAILBOX_KHR ? "Tear-free presentation · Low latency" : "Tear-free presentation · Synchronized",NULL);
+  igBeginDisabled(native_prefs.gpu_saving);
+  igSetNextItemWidth(200); igCombo_Str_arr("FPS · Ctrl+F5",&cap_choice,choices,3,-1);
   igEndDisabled();
-  igCheckbox("SOS를 켤 때 채팅으로 \"Help me!\" 보내기",&native_prefs.sos_chat);
-  igSetItemTooltip("NTL의 Send chat alert when SOS와 같습니다. 팀원 화면에서 나는 빨간색으로 보이고,\n팀원이 SOS를 켜면 화면 위에 알림이 뜨고 지도에 빨간 원으로 표시됩니다.");
-  igSeparatorText("팀 기능");
+  if(native_prefs.gpu_saving) igTextUnformatted("GPU saving mode: 60 frames per second",NULL);
+  const char* scales[]={"100% · Sharp","75% · Default","50% · Lightweight"};
+  igSetNextItemWidth(200);
+  if(igCombo_Str_arr("Render resolution · Ctrl+F6",&scale_choice,scales,3,-1)) {
+    const float factors[]={1,0.75f,0.5f}; usr->render_scale=factors[scale_choice];
+  }
+  if(igButton("Lightweight graphics · Ctrl+F7",(ImVec2){0})) ntl_lightweight_settings(&usr->usrs);
+  igText("Frames above 33 ms in the last %d frames: %d",sample_count,slow_frames);
+  igPlotLines_FloatPtr("##frametimes",samples,sample_count,sample_count==600 ? sample_next : 0,"Frame time (ms)",0,70,(ImVec2){-1,60},sizeof(float));
+
+}
+
+void ntl_team_settings(tenv* env) {
+  game_data* game=&env->usr->gdata;
+  if(igButton("Connection settings",(ImVec2){0})) options_open=true;
+  igSeparatorText("Teammate appearance");
+  igCheckbox("Show team status",&native_prefs.team_status);
+    igCheckbox("Highlight teammate names · Ctrl+F3",&native_prefs.team_name_emphasis);
+    ui_set_item_tooltip("Show a dark background and team-colored outlines and markers on teammate names. Scores and opponent names are unchanged.");
+  igBeginDisabled(!native_prefs.uniform_names);
+    igSetNextItemWidth(180);
+    igColorEdit3("Teammate name color",native_prefs.team_name_color,ImGuiColorEditFlags_NoInputs);
+  igEndDisabled();
+  igTextWrapped("Enable uniform name colors in Display to use the teammate name color.");
+  igCheckbox("Use one skin for teammates (local display)",&native_prefs.team_skin_enabled);
+  if(native_prefs.team_skin_enabled) {
+    igSetNextItemWidth(230);
+    igSliderInt("Teammate skin",&native_prefs.team_skin,0,NUM_DEFAULT_SKINS-1,"%d",ImGuiSliderFlags_AlwaysClamp);
+    const uint8_t* colors=env->usr->gdata.default_skins[native_prefs.team_skin];
+    ImVec2 pos;igGetCursorScreenPos(&pos);
+    for(int part=0;part<24 && colors[0];part++) {
+      vec3s color=env->usr->gdata.cg_colors[colors[1+part%colors[0]]];
+      ImDrawList_AddCircleFilled(igGetWindowDrawList(),(ImVec2){pos.x+10+part*8,pos.y+10},9,
+          igColorConvertFloat4ToU32((ImVec4){color.r,color.g,color.b,1}),12);
+    }
+    igDummy((ImVec2){212,24});
+    igTextWrapped("Applies to connected team members. Your skin is unchanged. Teammate skin overrides opponent record colors.");
+  }
+  igSeparatorText("SOS (double-press S during play)");
+  igText("Status: %s",sos_on ? "Sending SOS" : "Off"); igSameLine(0,-1);
+  igBeginDisabled(!active && !demo);
+  if(igButton(sos_on ? "Stop SOS" : "Send SOS",(ImVec2){0})) ntl_toggle_sos();
+  igEndDisabled();
+  igCheckbox("Send \"Help me!\" in chat when enabling SOS",&native_prefs.sos_chat);
+  ui_set_item_tooltip("Teammates see you in red during SOS.\nA teammate's SOS displays a notification and a red circle on the map.");
+  igSeparatorText("Team tools");
   if(!active && !demo) {
-    if(igButton("오프라인 화면 시험",(ImVec2){0})) {
+    if(igButton("Offline display demo",(ImVec2){0})) {
       demo=true; memset(&visible,0,sizeof(visible)); memset(&previous,0,sizeof(previous));
-      ntl_parse("[{\"nick\":\"TEST0001팀원\",\"srv\":\"demo\",\"valx\":18000,\"valy\":19000,\"dt\":\"FPS: 60 @ 42(70) ms\",\"msg\":\"안녕하세요&nbsp;위치&nbsp;시험\"}]","",&visible);
+      ntl_parse("[{\"nick\":\"TEST0001 Teammate\",\"srv\":\"demo\",\"valx\":18000,\"valy\":19000,\"dt\":\"FPS: 60 @ 42(70) ms\",\"msg\":\"Hello&nbsp;position&nbsp;test\"}]","",&visible);
       float c=game->data.grd>0 ? game->data.grd : 21600;
       float r=game->data.flux_grd>0 ? game->data.flux_grd : c;
       visible.rows[0].x=c+r*.3f; visible.rows[0].y=c-r*.2f;
-      visible.rows[1]=visible.rows[0]; strcpy(visible.rows[1].nick,"TEST0002도움 요청");
+      visible.rows[1]=visible.rows[0]; strcpy(visible.rows[1].nick,"TEST0002 Help requested");
       visible.rows[1].x=c-r*.35f; visible.rows[1].y=c+r*.25f; visible.rows[1].sos=true;
       visible.rows[1].fps=120; visible.rows[1].ping=85;
-      visible.rows[2]=visible.rows[0]; strcpy(visible.rows[2].nick,"TEST0003다른 서버"); strcpy(visible.rows[2].server,"example.invalid:444");
+      visible.rows[2]=visible.rows[0]; strcpy(visible.rows[2].nick,"TEST0003 Other server"); strcpy(visible.rows[2].server,"example.invalid:444");
       visible.rows[2].fps=75; visible.rows[2].ping=160;
-      visible.rows[3]=visible.rows[0]; strcpy(visible.rows[3].nick,"TEST0004대기 중"); strcpy(visible.rows[3].server,"_GAME_MENU_");
+      visible.rows[3]=visible.rows[0]; strcpy(visible.rows[3].nick,"TEST0004 Idle"); strcpy(visible.rows[3].server,"_GAME_MENU_");
       visible.rows[3].fps=visible.rows[3].ping=-1;
       visible.count=4; team_status_build(&roster,&visible,"","demo"); native_prefs.team_status=true;
-      updated=GetTickCount64(); log_line("팀원","안녕하세요 · 네트워크 전송 없는 화면 시험입니다"); copy(status,sizeof(status),"오프라인 시험 · 실제 팀에 연결하지 않음");
-    }  } else if(demo && igButton("시험 종료",(ImVec2){0})) disconnect_team();
-  if(igCollapsingHeader_TreeNodeFlags("팀원 목록",0)) for(int i=0;i<visible.count;i++) {
+      updated=GetTickCount64(); log_line("Teammate","Hello · Offline display test with no network transmission"); copy(status,sizeof(status),"Offline demo · Not connected to a real team");
+    }  } else if(demo && igButton("End demo",(ImVec2){0})) disconnect_team();
+  if(igCollapsingHeader_TreeNodeFlags("Team members",0)) for(int i=0;i<visible.count;i++) {
     ntl_member* m=&visible.rows[i]; char name[257]; member_name(m->nick,name,sizeof(name));
     igTextWrapped("%s · %d · %s",name,m->score,m->server);
   }
@@ -1025,7 +1092,7 @@ static void pace_nap(double ms) {
 }
 void ntl_pace(tenv* env) {
   double pace_start=perf_now();
-  int limit=caps[cap_choice]; double now=now_ms();
+  int limit=native_prefs.gpu_saving ? 60 : caps[cap_choice]; double now=now_ms();
   if(!limit) { next_frame=now; perf_mark(); return; }
   double remaining=frame_pacer_next(&next_frame,now,1000.0/limit);
   // Browser sockets are serviced independently of requestAnimationFrame.

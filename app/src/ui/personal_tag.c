@@ -38,10 +38,10 @@ static tag_attachment tag_motion;
 static tag_sway tag_swing,preview_swing;
 static void save_settings(personal_image* p) {
   image_item* item=&p->library.items[p->library.selected];
-  if(!item->name[0]) strcpy(item->name,"이름 없는 이미지");
+  if(!item->name[0]) strcpy(item->name,"Unnamed image");
   item->size=p->size; item->gap=p->gap; item->angle=p->angle; item->rotate=p->rotate; item->sway=p->sway;
   p->library.enabled=p->enabled;
-  if(!image_library_save(&p->library)) snprintf(p->message,sizeof(p->message),"설정을 저장하지 못했습니다. 파일 접근 권한을 확인하세요.");
+  if(!image_library_save(&p->library)) snprintf(p->message,sizeof(p->message),"Could not save settings. Check file permissions.");
 }
 static bool decode_file(const wchar_t* path,tag_image* out) {
   FILE* f=_wfopen(path,L"rb"); if(!f) return false;
@@ -65,7 +65,7 @@ static void apply_item(personal_image* p,int index,tag_image next) {
 static bool select_item(personal_image* p,int index) {
   tag_image next={0};
   if(!load_item(p,index,&next)) {
-    snprintf(p->message,sizeof(p->message),"이미지를 읽지 못했습니다. 저장된 이미지 파일을 확인하세요."); return false;
+    snprintf(p->message,sizeof(p->message),"Could not read the image. Check the saved image file."); return false;
   }
   save_settings(p); apply_item(p,index,next); save_settings(p); return true;
 }
@@ -120,7 +120,7 @@ void personal_tag_init(tenv* env) {
       read_settings(p); p->library.enabled=p->enabled;
       tag_image legacy={0};
       if(tag_image_load(p->image_path,&legacy)) {
-        image_item* item=image_library_add(&p->library,"기존 이미지");
+        image_item* item=image_library_add(&p->library,"Existing image");
         item->size=p->size; item->gap=p->gap; item->angle=p->angle; item->rotate=p->rotate; item->sway=i==0;
         char path[256]; image_library_path(&p->library,p->library.count-1,path,sizeof(path));
         if(tag_image_save(path,&legacy)) p->library.selected=p->library.count-1;
@@ -133,8 +133,8 @@ void personal_tag_init(tenv* env) {
     tag_image next={0};
     load_item(p,p->library.selected,&next);
     apply_item(p,p->library.selected,next);
-    if(status<0 || p->library.read_only) snprintf(p->message,sizeof(p->message),"목록 파일을 읽지 못해 저장을 중지했습니다. 기존 파일은 보존됩니다.");
-    else if(!next.rgba) snprintf(p->message,sizeof(p->message),"선택한 이미지 파일을 찾지 못했습니다. 목록에서 다시 선택하세요.");
+    if(status<0 || p->library.read_only) snprintf(p->message,sizeof(p->message),"Could not read the image list. Saving stopped to preserve the existing file.");
+    else if(!next.rgba) snprintf(p->message,sizeof(p->message),"Could not find the selected image. Select it again from the list.");
   }
   personal_tag_prepare(env);
 }
@@ -167,14 +167,14 @@ void personal_tag_prepare(tenv* env) {
     p->changed=false; if(!p->pending.rgba) continue;
     texture* next=create_rgba_texture(env->ctx,p->pending.rgba,p->pending.width,p->pending.height);
     tag_image_free(&p->pending);
-    if(!next) { snprintf(p->message,sizeof(p->message),"이미지를 그래픽 메모리에 올리지 못했습니다"); continue; }
+    if(!next) { snprintf(p->message,sizeof(p->message),"Could not upload image to graphics memory"); continue; }
     VkDescriptorSet d=igImplVulkan_AddTexture(env->usr->r->linear_sampler,next->view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if(!d) { destroy_texture(env->ctx,next); snprintf(p->message,sizeof(p->message),"이미지 표시 준비 실패"); continue; }
+    if(!d) { destroy_texture(env->ctx,next); snprintf(p->message,sizeof(p->message),"Could not prepare image for display"); continue; }
     vkQueueWaitIdle(env->ctx->queue);
     if(p->descriptor) igImplVulkan_RemoveTexture(p->descriptor);
     if(p->tex) destroy_texture(env->ctx,p->tex);
     p->descriptor=d; p->tex=next;
-    if(!p->library.read_only) snprintf(p->message,sizeof(p->message),"내 화면(태그 공유를 켜면 이 클라이언트 사용자에게도) · 아이템별 자동 저장");
+    if(!p->library.read_only) snprintf(p->message,sizeof(p->message),"Local display and appearance-sharing clients · Saved per item");
   }
 }
 #ifndef _WIN32
@@ -201,35 +201,35 @@ static void choose_image(tenv* env,personal_image* p) {
   OPENFILENAMEW dialog={0}; dialog.lStructSize=sizeof(dialog); dialog.hwndOwner=glfwGetWin32Window(env->wnd->handle);
   dialog.lpstrFilter=L"Images (PNG, JPG, BMP)\0*.png;*.jpg;*.jpeg;*.bmp\0\0";
   dialog.lpstrFile=path; dialog.nMaxFile=32768;
-  dialog.lpstrTitle=p==&tag?L"내 머리에 다는 태그 이미지 선택":L"내 cosmetic 이미지 선택";
+  dialog.lpstrTitle=p==&tag?L"Choose head tag image":L"Choose cosmetic image";
   dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
   if(!GetOpenFileNameW(&dialog)) {
     DWORD error=CommDlgExtendedError();
-    if(error) snprintf(p->message,sizeof(p->message),"파일 선택 창을 열지 못했습니다 (오류 %lu)",error);
+    if(error) snprintf(p->message,sizeof(p->message),"Could not open the file picker (error %lu)",error);
     return;
   }
 #else
   (void)env;
   char chosen[4096];
-  if(!pick_file(p==&tag?"내 머리에 다는 태그 이미지 선택":"내 cosmetic 이미지 선택",chosen,sizeof(chosen))) return;
+  if(!pick_file(p==&tag?"Choose head tag image":"Choose cosmetic image",chosen,sizeof(chosen))) return;
   if(!MultiByteToWideChar(CP_UTF8,0,chosen,-1,path,32768)) return;
   for(wchar_t* c=path;*c;c++) if(*c==L'/') *c=L'\\';      // the name below is cut at the last '\\'
 #endif
   tag_image next={0};
-  if(!decode_file(path,&next)) { snprintf(p->message,sizeof(p->message),"PNG/JPG/BMP, 16MB 이하, 가로·세로 4096px 이하를 선택하세요"); return; }
+  if(!decode_file(path,&next)) { snprintf(p->message,sizeof(p->message),"Choose a PNG/JPG/BMP up to 16 MB and 4096 pixels per side."); return; }
   char name[96];
   const wchar_t* base=wcsrchr(path,L'\\'); base=base?base+1:path;
-  if(!WideCharToMultiByte(CP_UTF8,0,base,-1,name,sizeof(name),NULL,NULL)) strcpy(name,"추가 이미지");
+  if(!WideCharToMultiByte(CP_UTF8,0,base,-1,name,sizeof(name),NULL,NULL)) strcpy(name,"Added image");
   char* dot=strrchr(name,'.'); if(dot && dot!=name) *dot=0;
   save_settings(p);
   int previous=p->library.selected;
   image_item* added=image_library_add(&p->library,name);
-  if(!added) { tag_image_free(&next); snprintf(p->message,sizeof(p->message),"목록이 가득 찼거나 저장할 수 없습니다 (최대 64개)."); return; }
+  if(!added) { tag_image_free(&next); snprintf(p->message,sizeof(p->message),"The list is full or cannot be saved (maximum 64 items)."); return; }
   char target[256]; image_library_path(&p->library,p->library.count-1,target,sizeof(target));
   p->library.selected=p->library.count-1;
   if(!tag_image_save(target,&next) || !image_library_save(&p->library)) {
     p->library.count--; p->library.selected=previous; tag_image_free(&next);
-    snprintf(p->message,sizeof(p->message),"이미지를 목록에 저장하지 못했습니다"); return;
+    snprintf(p->message,sizeof(p->message),"Could not save the image in the list"); return;
   }
   apply_item(p,p->library.count-1,next); p->enabled=true; save_settings(p);
 }
@@ -238,13 +238,13 @@ static void controls(tenv* env,personal_image* p) {
   igPushID_Str(cos?"personal-cosmetic":"personal-tag");
   bool playing=env->usr->gdata.curr_screen==PLAYING;
   igBeginDisabled(playing || p->library.read_only);
-  if(igButton("이미지 추가",(ImVec2){0})) choose_image(env,p);
+  if(igButton("Add image",(ImVec2){0})) choose_image(env,p);
   igSameLine(0,-1);
-  if(igButton(cos?"cosmetic 선택":"태그 선택",(ImVec2){0})) igOpenPopup_Str("image-library",0);
+  if(igButton(cos?"Choose cosmetic":"Choose tag",(ImVec2){0})) igOpenPopup_Str("image-library",0);
   igSetNextWindowSize((ImVec2){390,480},ImGuiCond_Appearing);
   if(igBeginPopup("image-library",0)) {
     p->request_thumbnails=true;
-    igText("%s 목록 · %d / %d",cos?"cosmetic":"태그",p->library.count,IMAGE_LIBRARY_MAX);
+    igText("%s list · %d / %d",cos?"cosmetic":"Tags",p->library.count,IMAGE_LIBRARY_MAX);
     igSeparator();
     if(igBeginChild_Str("items",(ImVec2){0,380},0,0)) {
       for(int i=0;i<p->library.count;i++) {
@@ -262,28 +262,28 @@ static void controls(tenv* env,personal_image* p) {
     igEndChild(); igEndPopup();
   }
   igEndDisabled();
-  if(playing) igTextWrapped("이미지 추가와 선택은 게임 메뉴에서 가능합니다.");
+  if(playing) igTextWrapped("Add and select images from the game menu.");
   igSeparator();
-  igText("선택: %s",p->library.items[p->library.selected].name);
+  igText("Selected: %s",p->library.items[p->library.selected].name);
   igBeginDisabled(p->library.read_only);
-  igInputText("이름",p->library.items[p->library.selected].name,sizeof(p->library.items[0].name),0,NULL,NULL);
+  igInputText("Name",p->library.items[p->library.selected].name,sizeof(p->library.items[0].name),0,NULL,NULL);
   if(igIsItemDeactivatedAfterEdit()) {
-    if(!p->library.items[p->library.selected].name[0]) strcpy(p->library.items[p->library.selected].name,"이름 없는 이미지");
+    if(!p->library.items[p->library.selected].name[0]) strcpy(p->library.items[p->library.selected].name,"Unnamed image");
     save_settings(p);
   }
-  if(igCheckbox(cos?"cosmetic 표시 · Ctrl+F9":"태그 표시 · Ctrl+F8",&p->enabled)) save_settings(p);
-  if(!cos && igCheckbox("부드러운 흔들림",&p->sway)) {
+  if(igCheckbox(cos?"Show cosmetic · Ctrl+F9":"Show tag · Ctrl+F8",&p->enabled)) save_settings(p);
+  if(!cos && igCheckbox("Smooth swing",&p->sway)) {
     tag_swing.valid=preview_swing.valid=false; save_settings(p);
   }
-  igSliderFloat("크기",&p->size,24,cos?320:192,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+  igSliderFloat("Size",&p->size,24,cos?320:192,"%.0f",ImGuiSliderFlags_AlwaysClamp);
   if(igIsItemDeactivatedAfterEdit()) save_settings(p);
-  igSliderFloat(cos?"앞뒤 위치":"연결 줄 길이",&p->gap,cos?-100:0,cos?100:120,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+  igSliderFloat(cos?"Forward / backward offset":"Attachment rope length",&p->gap,cos?-100:0,cos?100:120,"%.0f",ImGuiSliderFlags_AlwaysClamp);
   if(igIsItemDeactivatedAfterEdit()) save_settings(p);
-  if(cos && igCheckbox("방향에 맞춰 회전",&p->rotate)) save_settings(p);
-  igSliderFloat("회전 보정",&p->angle,-180,180,"%.0f°",ImGuiSliderFlags_AlwaysClamp);
+  if(cos && igCheckbox("Rotate with direction",&p->rotate)) save_settings(p);
+  igSliderFloat("Rotation offset",&p->angle,-180,180,"%.0f°",ImGuiSliderFlags_AlwaysClamp);
   if(igIsItemDeactivatedAfterEdit()) save_settings(p);
   igEndDisabled();
-  igTextWrapped("지렁이 크기와 줌에 맞춰 표시됩니다.");
+  igTextWrapped("Scales with your snake and zoom.");
   if(p->tex) {
     float s=128.0f/fmaxf(p->tex->size[0],p->tex->size[1]);
     igImage((ImTextureRef){NULL,(ImTextureID)p->descriptor},(ImVec2){p->tex->size[0]*s,p->tex->size[1]*s},(ImVec2){0},(ImVec2){1,1});
@@ -292,42 +292,42 @@ static void controls(tenv* env,personal_image* p) {
   igPopID();
 }
 void personal_tag_controls(tenv* env) {
-  if(igCollapsingHeader_TreeNodeFlags("태그 크기·줄 (내 태그 / 다른 사람)",0)) ntl_tags_look_controls();
-  if(igCollapsingHeader_TreeNodeFlags("NTL 태그",0)) ntl_tags_controls(env);
-  if(igCollapsingHeader_TreeNodeFlags("내 이미지 태그",ImGuiTreeNodeFlags_DefaultOpen)) {
-    igTextWrapped("머리에 연결되어 뒤따라 도는 태그입니다. 일반 이미지는 위쪽 중앙을 연결점으로 사용합니다. 내 화면과, 태그 공유를 켠 이 클라이언트 사용자에게 보입니다."); controls(env,&tag);
+  if(igCollapsingHeader_TreeNodeFlags("Tag size and rope (mine / others)",0)) ntl_tags_look_controls();
+  if(igCollapsingHeader_TreeNodeFlags("NTL tags",0)) ntl_tags_controls(env);
+  if(igCollapsingHeader_TreeNodeFlags("My image tag",ImGuiTreeNodeFlags_DefaultOpen)) {
+    igTextWrapped("A tag attached to the head that trails behind it. Ordinary images attach at the top center. Visible locally and to appearance-sharing clients."); controls(env,&tag);
   }
-  if(igCollapsingHeader_TreeNodeFlags("내 cosmetic",0)) controls(env,&cosmetic);
+  if(igCollapsingHeader_TreeNodeFlags("My cosmetic",0)) controls(env,&cosmetic);
 }
 void personal_image_editor(tenv* env) {
   ImFont* font=env->usr->imgui_data.regular_font[FONT_SIZE_SMALL]; igPushFont(font,font->LegacySize);
   float inspector_width=fminf(380,fmaxf(280,env->ctx->size[0]*.34f));
   igSetNextWindowPos((ImVec2){env->ctx->size[0]-16,20},ImGuiCond_Always,(ImVec2){1,0});
   igSetNextWindowSize((ImVec2){inspector_width,env->ctx->size[1]-40},ImGuiCond_Always);
-  if(igBegin("스킨 꾸미기",NULL,ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoCollapse)) {
+  if(igBegin("Skin customization",NULL,ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoCollapse)) {
     if(igBeginTabBar("personal-image-tabs",ImGuiTabBarFlags_FittingPolicyScroll)) {
-      if(igBeginTabItem("특별한 스킨",NULL,0)) {
+      if(igBeginTabItem("Special skins",NULL,0)) {
         fire_skin_controls(); igEndTabItem();
       }
-      if(igBeginTabItem("그라데이션",NULL,0)) {
+      if(igBeginTabItem("Gradient",NULL,0)) {
         skin_gradient_controls(); igEndTabItem();
       }
-      if(igBeginTabItem("태그",NULL,0)) {
-        igSeparatorText("태그 크기·줄 (내 태그 / 다른 사람)");
+      if(igBeginTabItem("Tags",NULL,0)) {
+        igSeparatorText("Tag size and rope (mine / others)");
         ntl_tags_look_controls();
         ntl_tags_controls(env);
-        igSeparatorText("내 이미지 태그");
-        igTextWrapped("머리에 매다는 이미지 태그 · 변경 내용은 스킨 미리보기에 반영되고 자동 저장됩니다.");
+        igSeparatorText("My image tag");
+        igTextWrapped("Image tag attached to your head. Changes appear in the skin preview and are saved automatically.");
         controls(env,&tag); igEndTabItem();
       }
       if(igBeginTabItem("cosmetic",NULL,0)) {
         controls(env,&cosmetic); igEndTabItem();
       }
-      if(igBeginTabItem("얼굴",NULL,0)) {
-        igTextWrapped("기본 스킨과 직접 만든 스킨 모두에 적용됩니다. 내 화면에만 보이며 자동 저장됩니다.");
-        igCheckbox("웃는 얼굴",&native_prefs.face_smile);
-        igCheckbox("집게 모양 눈",&native_prefs.face_claws);
-        igTextWrapped("두 가지를 함께 켤 수 있습니다. 모두 끄면 원래 눈으로 돌아갑니다. 장식은 충돌 판정에 영향을 주지 않습니다.");
+      if(igBeginTabItem("Face",NULL,0)) {
+        igTextWrapped("Applies to default and custom skins. Visible locally and saved automatically.");
+        igCheckbox("Smiling face",&native_prefs.face_smile);
+        igCheckbox("Claw-shaped eyes",&native_prefs.face_claws);
+        igTextWrapped("Both effects can be enabled together. Disable both to restore the original eyes. Decorations do not affect collisions.");
         igEndTabItem();
       }
       igEndTabBar();
@@ -336,6 +336,7 @@ void personal_image_editor(tenv* env) {
   igEnd(); igPopFont();
 }
 void personal_cosmetic_preview(tenv* env,float x,float y,float scale,float direction,float alpha) {
+  if(native_prefs.no_mod_visuals && env->usr->gdata.curr_screen!=TITLE_SCREEN) return;
   personal_image* p=&cosmetic;
   if(!p->enabled || !p->tex) return;
   float points[8];
@@ -456,6 +457,7 @@ static bool personal_image_share(personal_image* p,int slot,share_image* out) {
 bool personal_tag_share(share_image* out) { return personal_image_share(&tag,0,out); }
 bool personal_cosmetic_share(share_image* out) { return personal_image_share(&cosmetic,1,out); }
 void personal_tag_preview(tenv* env,float x,float y,float scale,float direction,float alpha) {
+  if(native_prefs.no_mod_visuals && env->usr->gdata.curr_screen!=TITLE_SCREEN) return;
   (void)env;
   if(tag.enabled && tag.tex && ntl_tag_prefs.mode!=1) {
     float swing=tag.sway?tag_sway_update(&preview_swing,direction,igGetTime()*1000,1):0;
@@ -463,6 +465,7 @@ void personal_tag_preview(tenv* env,float x,float y,float scale,float direction,
   } else preview_swing.valid=false;
 }
 void personal_tag_draw(tenv* env) {
+  if(native_prefs.no_mod_visuals) return;
   game_data* game=&env->usr->gdata;
   if(game->curr_screen!=PLAYING || game->conn!=CONNECTED || !game->data.follow_view) { tag_motion.valid=false; tag_swing.valid=false; return; }
   snake* me=get_snake(game,game->data.snake_id); if(!me || me->dead) { tag_motion.valid=false; tag_swing.valid=preview_swing.valid=false; return; }

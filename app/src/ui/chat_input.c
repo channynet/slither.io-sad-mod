@@ -59,15 +59,15 @@ bool chat_input(chat_edit* edit,char* text,int capacity,bool* typing) {
   // Only a click or an explicitly chosen editing menu command starts typing.
   // Tab/Enter navigation must not silently turn gameplay keys into chat text.
   igPushItemFlag(ImGuiItemFlags_NoNav,!restore);
-  bool send=igInputTextWithHint("##team_message","클릭해서 채팅 · Enter 전송",text,capacity,
+  bool send=igInputTextWithHint("##team_message","Click to chat · Enter sends",text,capacity,
       ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_CallbackAlways,edit_callback,edit);
   igPopItemFlag();
   *typing=igIsItemActive();
   if(igBeginPopupContextItem("chat-edit",ImGuiPopupFlags_MouseButtonRight)) {
-    if(igMenuItem_Bool(edit->start==edit->end?"전체 복사":"선택 복사","Ctrl+C",false,text[0]!=0)) edit->command=CHAT_EDIT_COPY;
-    if(igMenuItem_Bool("잘라내기","Ctrl+X",false,text[0]!=0)) edit->command=CHAT_EDIT_CUT;
-    if(igMenuItem_Bool("붙여넣기","Ctrl+V",false,true)) edit->command=CHAT_EDIT_PASTE;
-    if(igMenuItem_Bool("전체 선택","Ctrl+A",false,true)) edit->command=CHAT_EDIT_SELECT_ALL;
+    if(igMenuItem_Bool(edit->start==edit->end?"Copy all":"Copy selection","Ctrl+C",false,text[0]!=0)) edit->command=CHAT_EDIT_COPY;
+    if(igMenuItem_Bool("Cut","Ctrl+X",false,text[0]!=0)) edit->command=CHAT_EDIT_CUT;
+    if(igMenuItem_Bool("Paste","Ctrl+V",false,true)) edit->command=CHAT_EDIT_PASTE;
+    if(igMenuItem_Bool("Select all","Ctrl+A",false,true)) edit->command=CHAT_EDIT_SELECT_ALL;
     *typing=true;
     igEndPopup();
   }

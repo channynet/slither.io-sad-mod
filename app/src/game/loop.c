@@ -1,3 +1,4 @@
+#include "replay_appearance.h"
 #include "loop.h"
 
 #include "../network/server.h"
@@ -9,14 +10,18 @@
 #include "oef.h"
 #include "redraw.h"
 #include "ui_overlay.h"
+#include "replay_bar.h"
 #include "perf_trace.h"
 #include "death_review.h"
 #include "duel_board.h"
+#include "game_record.h"
 
 void game_background(tenv* env) {
   game_data* gdata = &env->usr->gdata;
   if (gdata->curr_screen != PLAYING) return;
-  if (gdata->conn != CONNECTED || death_review.frozen || gdata->closed || !gdata->connection) {
+  // Frozen on the death scene while recording: the game goes on unseen (the recording takes it).
+  bool frozen_still = death_review.frozen && !game_record_active();
+  if (gdata->conn != CONNECTED || frozen_still || gdata->closed || !gdata->connection) {
     // Connecting, frozen on the death scene or closing: only keep the socket moving.
     server_poll(env);
     return;
@@ -24,7 +29,7 @@ void game_background(tenv* env) {
   time_step(env);
   server_service(env);  // pings and steering go out, packets are applied
   // A close is handled by game_loop when the window is shown again.
-  if (!death_review.frozen && !gdata->closed && gdata->connection) oef(env);
+  if (!gdata->closed && gdata->connection) oef(env);
 }
 
 void game_loop(tenv* env) {
@@ -33,9 +38,10 @@ void game_loop(tenv* env) {
   game_data* gdata = &usr->gdata;
   user_settings* usrs = &usr->usrs;
 
+  appearance_record(usrs);
   if (!env->config.running) gdata->conn = DISCONNECTED;
   if(death_review.frozen) {
-    server_poll(env);
+    game_background(env);
     death_review_draw(env);
     duel_board_draw(env);
     return;
@@ -67,7 +73,7 @@ void game_loop(tenv* env) {
 
       if(client_access_state() == ACCESS_PENDING) {
         igSetCursorPosX(ctx->size[0] * 0.5f - loading_bar[0] * 0.5f);
-        igTextUnformatted("클라이언트 사용 허용 여부를 확인하고 있습니다.", NULL);
+        igTextUnformatted("Checking client access.", NULL);
       }
 
       if (gdata->closed) {
@@ -90,6 +96,7 @@ void game_loop(tenv* env) {
       double geometry_start=perf_now();
       redraw(env);
       ui_overlay(env);
+      replay_bar_draw(env);
       duel_board_draw(env);
       perf_add(PERF_GEOMETRY,geometry_start);
 

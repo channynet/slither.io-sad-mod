@@ -1,8 +1,12 @@
 #include "wall_status.h"
+#include "battle_border.h"
+#include "video_export.h"
 int wall_status_trend = 2;
 #include "redraw.h"
 #include "duel_board.h"
 #include "native_preferences.h"
+#include "no_mod_visuals.h"
+#include "gpu_saving.h"
 #include "minimap_update.h"
 #include "../network/ntl.h"
 #include "../ui/head_face.h"
@@ -10,8 +14,17 @@ int wall_status_trend = 2;
 #include "../ui/gradient_color.h"
 #include "../ui/fire_skin.h"
 #include "perf_trace.h"
+#include "replay_body.h"
 
 #include "../user.h"
+
+static float replay_share[32767];   // replayed bodies: share of the length at each drawn part
+
+// Colour group of drawn body part j: a replayed body's skin runs once along it, others repeat.
+static int body_cg(const snake* o, int j) {
+  return o->replay_pose ? o->cusk_data[replay_skin_entry(replay_share[j], o->cusk_len)]
+                        : o->cusk_data[j % o->cusk_len];
+}
 
 static float name_text_width(const char* text) {
   ImVec2 size; igCalcTextSize(&size,text,NULL,false,-1); return size.x;
@@ -41,13 +54,15 @@ void redraw(tenv* env) {
   float lvy = gdata->data.view_xx;
 
   float mww2 = ctx->size[0] / 2.0f;
-  skin_effect_time = (float)glfwGetTime();
+  skin_effect_time = (float)game_time();
   float mhh2 = ctx->size[1] / 2.0f;
 
   float mwwp50 = ctx->size[0] + 50;
   float mhhp50 = ctx->size[1] + 50;
 
-  gameplay_mode* mode = usrs->modes + usrs->hotkeys[HOTKEY_ASSIST].active;
+  gameplay_mode visual_mode=no_mod_visual_mode(usrs->modes[usrs->hotkeys[HOTKEY_ASSIST].active],native_prefs.no_mod_visuals);
+  visual_mode=gpu_saving_visual_mode(visual_mode,native_prefs.gpu_saving);
+  gameplay_mode* mode=&visual_mode;
 
   if (!gdata->data.dead) {
     if (gdata->data.fvtg > 0) {
@@ -81,11 +96,39 @@ void redraw(tenv* env) {
   int foods_len = tdarray_length(gdata->data.foods);
   int preys_len = tdarray_length(gdata->data.preys);
 
+  static battle_border arena_line;
+  bool green[NUM_COLOR_GROUPS];
+  for (int i = 0; i < NUM_COLOR_GROUPS; i++) {
+    vec3s color = gdata->cg_colors[i];
+    green[i] = color.g > .35f && color.g > color.r * 1.2f && color.g > color.b * 1.2f;
+  }
+  battle_border_update(&arena_line, gdata->data.foods, foods_len, green, NUM_COLOR_GROUPS,
+                      gdata->data.grd, gdata->network_session, game_time());
+  if (arena_line.valid) {
+    float radius = arena_line.radius * gdata->data.gsc;
+    ImVec2 center = {mww2 + (gdata->data.grd - gdata->data.view_xx) * gdata->data.gsc,
+                    mhh2 + (gdata->data.grd - gdata->data.view_yy) * gdata->data.gsc};
+    float dx = fmaxf(fmaxf(-center.x, center.x - ctx->size[0]), 0);
+    float dy = fmaxf(fmaxf(-center.y, center.y - ctx->size[1]), 0);
+    float far_x = fmaxf(fabsf(center.x), fabsf(ctx->size[0] - center.x));
+    float far_y = fmaxf(fabsf(center.y), fabsf(ctx->size[1] - center.y));
+    if (hypotf(dx, dy) <= radius + 3 && hypotf(far_x, far_y) >= radius - 3) {
+      vec3s color = gdata->cg_colors[arena_line.color];
+      int segments = (int)ceilf(3.141593f * sqrtf(fmaxf(radius, 1) / .5f));
+      segments = GLM_MIN(2048, GLM_MAX(64, segments));
+      ImDrawList_AddCircle(igGetWindowDrawList(), center, radius,
+          igColorConvertFloat4ToU32((ImVec4){color.r, color.g, color.b, .95f}), segments, 2.5f);
+    }
+  }
+
   float food_scale = mode->const_food_scale ? 1.0f : gdata->data.gsc;
+  if(native_prefs.hide_food) foods_len=preys_len=0;
 
   if (mode->uniform_food_color) {
     for (int i = foods_len - 1; i >= 0; i--) {
       food* fo = gdata->data.foods + i;
+
+      if (battle_border_marker(&arena_line, fo, gdata->data.grd)) continue;
 
       if (usrs->hotkeys[HOTKEY_BIG_FOOD].active && fo->sz < 10) continue;
 
@@ -111,6 +154,8 @@ void redraw(tenv* env) {
   } else {
     for (int i = foods_len - 1; i >= 0; i--) {
       food* fo = gdata->data.foods + i;
+
+      if (battle_border_marker(&arena_line, fo, gdata->data.grd)) continue;
 
       if (usrs->hotkeys[HOTKEY_BIG_FOOD].active && fo->sz < 10) continue;
 
@@ -162,7 +207,7 @@ void redraw(tenv* env) {
       fd_renderer_push_p(usr->r->fdr,
                          &(fd_instance){{fx, fy, d},
                                         (vec4s){c.r, c.g, c.b, pr->fr * 0.75f},
-                                        .5 + .5 * cosf(pr->gfr / 13)});
+                                        native_prefs.gpu_saving ? 0 : .5 + .5 * cosf(pr->gfr / 13)});
     }
   }
 
@@ -393,13 +438,18 @@ void redraw(tenv* env) {
         px = o->pts[po_i].xx + o->pts[po_i].fx;
         py = o->pts[po_i].yy + o->pts[po_i].fy;
         d = sqrtf(powf(hx - px, 2) + powf(hy - py, 2));
-        dx = (hx - px) / d;
-        dy = (hy - py) / d;
+        dx = d > 0 ? (hx - px) / d : 0;
+        dy = d > 0 ? (hy - py) / d : 0;
         nkr = d / msl;
         int gpt_i, lgpt_i;
         int gpt2_i, lgpt2_i;
         int gpo_i;
         int q = 0;
+        if (o->replay_pose) {
+          q = replay_body_sample(o->pts, pts_len, hx, hy, fminf(6, lsz * .3f),
+                                gdata->data.pbx, gdata->data.pby, 32767);
+          replay_body_shares(gdata->data.pbx, gdata->data.pby, q, replay_share);
+        } else {
         po3_i = pts_len - 2;
         po2_i = pts_len - 1;
         px = hx;
@@ -655,13 +705,16 @@ void redraw(tenv* env) {
           }
         }
 
+        }
+
         float lpx = 0, lpy = 0;
         for (j = 0; j < q; j++) {
-          px = o->gptz[(int)j].xx;
-          py = o->gptz[(int)j].yy;
+          px = o->replay_pose ? gdata->data.pbx[(int)j] : o->gptz[(int)j].xx;
+          py = o->replay_pose ? gdata->data.pby[(int)j] : o->gptz[(int)j].yy;
           gdata->data.pbx[bp] = px;
           gdata->data.pby[bp] = py;
           gdata->data.pba[bp] = 0;
+          gdata->data.pbu[bp] = 0;
 
           if (px >= gdata->data.bpx1 && py >= gdata->data.bpy1 &&
               px <= gdata->data.bpx2 && py <= gdata->data.bpy2)
@@ -692,7 +745,7 @@ void redraw(tenv* env) {
         // Keep the silhouette at the original body radius. Inset only the
         // coloured fill, so enabling the outline never enlarges the snake.
         float body_radius=gdata->data.gsc*lsz;
-        if (native_prefs.snake_outline) {
+        if (native_prefs.snake_outline && !native_prefs.no_mod_visuals && !native_prefs.gpu_saving) {
           float radius=body_radius;
           body_radius-=fminf(2.2f,radius*.25f);
           for(int outline_i=bp-1;outline_i>=0;outline_i--) {
@@ -705,15 +758,25 @@ void redraw(tenv* env) {
         }
 
         bool own_style=o->id==gdata->data.snake_id;
+        bool team_style=false;
         share_entry shared_style={0};
         bool remote_style=!own_style && tag_share_lookup(o->id,&shared_style);
         bool gradient=own_style ? (native_prefs.gradient_enabled || special_skin_selected(native_prefs.fire_skin,native_prefs.special_skin)) :
-                                  (remote_style && (shared_style.gradient_count || shared_style.fire_strength>0 || shared_style.special_skin>=2));
+                                  (remote_style && (shared_style.gradient_count || special_skin_selected(shared_style.fire_strength>0,shared_style.special_skin)));
+        if(native_prefs.no_mod_visuals) gradient=false;
         {
           int first=o->cusk && o->cusk_len ? o->cusk_data[0] : gdata->default_skins[o->cv][1];
           if(first<0 || first>=NUM_COLOR_GROUPS) first=0;
           skin_graphics_begin(gdata->cg_glow_colors[first].raw,o->id==gdata->data.snake_id);
           skin_effect_remote(remote_style?&shared_style:NULL);
+          if(native_prefs.duel_skin && !own_style) {
+            int kills=0,deaths=0;
+            duel_board_record(o->nk,&kills,&deaths);
+            skin_effect_duel(kills,deaths);
+            gradient=true;
+          }
+          team_style=skin_effect_team(env,!own_style && native_prefs.team_skin_enabled && ntl_is_teammate(env,o->ntl_id));
+          if(team_style) gradient=true;
         }
         if (mode->render_mode == 0) {
           float shadow_strength = 0.25f;
@@ -774,7 +837,7 @@ void redraw(tenv* env) {
                 float fiy =
                     ((py - gdata->data.view_yy) * gdata->data.gsc) + mhh2;
 
-                int cg_id = o->cusk_data[(int)j % o->cusk_len];
+                int cg_id = body_cg(o, (int)j);
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
                                  &(bp_instance){{fix - body_radius,
@@ -892,7 +955,7 @@ void redraw(tenv* env) {
                 float fiy =
                     ((py - gdata->data.view_yy) * gdata->data.gsc) + mhh2;
 
-                int cg_id = o->cusk_data[(int)j % o->cusk_len];
+                int cg_id = body_cg(o, (int)j);
                 vec3s* cg_col = gdata->cg_colors + cg_id;
 
                 skin_gradient_body(env,gradient,mode->render_mode,(int)j,bp,
@@ -1075,11 +1138,12 @@ void redraw(tenv* env) {
 
         int effect=own_style?special_skin_selected(native_prefs.fire_skin,native_prefs.special_skin):
           special_skin_selected(shared_style.fire_strength>0,shared_style.special_skin);
+        if(team_style || (native_prefs.duel_skin && !own_style)) effect=0;
         float fire_strength=own_style?native_prefs.fire_strength:
           (effect>=2?shared_style.special_strength:shared_style.fire_strength);
         float effect_alpha=a;
         if(!own_style && native_prefs.others_opacity>0 && native_prefs.others_opacity<1) effect_alpha*=native_prefs.others_opacity;
-        if (effect && fire_strength>0 && !o->dead) {
+        if (effect && fire_strength>0 && !o->dead && !native_prefs.no_mod_visuals && !native_prefs.gpu_saving) {
           fire_body body = {gdata->data.pbx, gdata->data.pby, gdata->data.pba, gdata->data.pbu, bp,
                             lsz * .8f, gdata->data.view_xx, gdata->data.view_yy, gdata->data.gsc,
                             mww2, mhh2, effect_alpha, fire_strength};
@@ -1339,7 +1403,7 @@ void redraw(tenv* env) {
 
                     float alpha = strength * d2 * a * mr * .38 *
                                   (.6 + .4 * cosf(j / 4 - 1.15 * o->sfr));
-                    int cg_id = o->cusk_data[(int)j % o->cusk_len];
+                    int cg_id = body_cg(o, (int)j);
                     vec3s* shc = gdata->cg_glow_colors + cg_id;
                     vec3s tint; if(gradient) { skin_effect_color(tint.raw,(int)j,bp); shc=&tint; }
 
@@ -1418,7 +1482,7 @@ void redraw(tenv* env) {
 
                     float alpha = strength * d2 * a * om *
                                   (.5 + .5 * cosf(j / 4 - o->sfr));
-                    int cg_id = o->cusk_data[(int)j % o->cusk_len];
+                    int cg_id = body_cg(o, (int)j);
                     vec3s* shc = gdata->cg_glow_colors + cg_id;
                     vec3s tint; if(gradient) { skin_effect_color(tint.raw,(int)j,bp); shc=&tint; }
 
@@ -1470,11 +1534,13 @@ void redraw(tenv* env) {
           }
         }
 
-        // draw eyes:
+        skin_effect_remote(NULL);
+        if (!o->replay_headless) {
+        // draw eyes only for an observed head:
         float ed = 6 * ssc;   // o->ed
         float esp = 6 * ssc;  // o->esp
         float er = 6;         // o->er
-        default_skin_data* dfs = gdata->dfs + ((1 - o->cusk) * (1 + o->cv));
+        default_skin_data* dfs = gdata->dfs + (team_style ? 1+native_prefs.team_skin : (1-o->cusk)*(1+o->cv));
         float pr = dfs->pr;
         float iris_r = er * ssc * gdata->data.gsc;
         float pupil_r = pr * ssc * gdata->data.gsc;
@@ -1486,8 +1552,7 @@ void redraw(tenv* env) {
                        ? o->alive_amt * o->alive_amt * sqrtf(1 - o->dead_amt)
                        : a;
 
-        skin_effect_remote(NULL);
-        bool custom_face=o->id==gdata->data.snake_id && head_face_available(native_prefs.face_smile,native_prefs.face_claws);
+        bool custom_face=!native_prefs.no_mod_visuals && o->id==gdata->data.snake_id && head_face_available(native_prefs.face_smile,native_prefs.face_claws);
         if(!custom_face) {
           bp_renderer_push(
               usr->r->bpr,
@@ -1572,6 +1637,8 @@ void redraw(tenv* env) {
                   {acx - m, acy - m, m * 2, fang}, acc->uv, {1, 1, 1, ea}});
         }
 
+        }
+
         // ex = cosf(fang) * lsz;
         // ey = sinf(fang) * lsz;
         // float sz = 2 * gdata->data.gsc;
@@ -1618,7 +1685,7 @@ void redraw(tenv* env) {
   usr->r->global.bd_color[2] = usrs->bd_color[2];
   {
     static wall_status history;
-    int trend = wall_status_update(&history, glfwGetTime(), gdata->data.real_flux_grd);
+    int trend = wall_status_update(&history, game_time(), gdata->data.real_flux_grd);
     wall_status_trend = gdata->data.flux_announced ? trend : 2;
     if (native_prefs.wall_semaphore && gdata->data.flux_announced) wall_status_color(trend, usr->r->global.bd_color);
   }

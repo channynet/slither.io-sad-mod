@@ -1,5 +1,6 @@
 #include "server_catalog.h"
 #include "server_address.h"
+#include "server_history.h"
 #include "http_simple.h"
 #include "../external/mongoose.h"
 #include "../platform/compat.h"
@@ -15,6 +16,12 @@ static HANDLE thread, wake;
 static volatile LONG stopping;
 static bool initialized;
 static ULONGLONG attempted;
+static const char* cache_path="server-catalog-cache.json";
+static const char* reference_path="app/res/server-directory.json";
+
+bool server_catalog_matches(const server_catalog_entry* row,const char* filter) {
+  return !filter || !strcmp(filter,"ALL") || !strcmp(row->country,filter) || !strcmp(row->region,filter);
+}
 
 static int integer(struct mg_str o, const char* path, int fallback, int limit) {
   double n;
@@ -81,6 +88,53 @@ bool server_catalog_parse(const char* json,size_t length,server_catalog* out) {
   if(!parsed->count && mg_json_next(list,0,NULL,&first)) { free(parsed); return false; }
   *out=*parsed; free(parsed); return true;
 }
+
+static bool load_catalog(const char* path,server_catalog* out) {
+  FILE* file=fopen(path,"rb"); if(!file) return false;
+  size_t limit=2*1024*1024;
+  char* data=malloc(limit+1); if(!data) { fclose(file); return false; }
+  size_t length=fread(data,1,limit+1,file);
+  bool ok=!ferror(file) && length<=limit;
+  fclose(file);
+  if(ok) ok=server_catalog_parse(data,length,out) && out->count>0;
+  free(data); return ok;
+}
+
+static bool save_catalog(const char* data,size_t length) {
+  FILE* file=fopen("server-catalog-cache.json.tmp","wb"); if(!file) return false;
+  bool ok=fwrite(data,1,length,file)==length;
+  if(fclose(file)) ok=false;
+  if(ok) ok=MoveFileExA("server-catalog-cache.json.tmp",cache_path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+  if(!ok) remove("server-catalog-cache.json.tmp");
+  return ok;
+}
+
+static void merge_entry(server_catalog* out,const server_catalog_entry* row) {
+  for(int i=0;i<out->count;i++) if(!strcmp(out->entries[i].address,row->address)) {
+    // Reference metadata may fill missing geography but never replace live counts/ranks.
+    if(!*out->entries[i].country) strcpy(out->entries[i].country,row->country);
+    if(!*out->entries[i].region) strcpy(out->entries[i].region,row->region);
+    if(!*out->entries[i].location) strcpy(out->entries[i].location,row->location);
+    return;
+  }
+  if(out->count<SERVER_CATALOG_LIMIT) out->entries[out->count++]=*row;
+}
+
+static void add_known_addresses(server_catalog* out) {
+  server_history history;
+  if(server_history_load("server-history.txt",&history)) {
+    for(int i=0;i<history.count;i++) {
+      server_catalog_entry row={.players=-1};
+      strcpy(row.address,history.addresses[i]);
+      merge_entry(out,&row);
+    }
+  }
+  server_catalog* reference=calloc(1,sizeof(*reference));
+  if(reference && load_catalog(reference_path,reference))
+    for(int i=0;i<reference->count;i++) merge_entry(out,&reference->entries[i]);
+  free(reference);
+}
+
 static DWORD WINAPI worker(void* unused) {
   (void)unused;
   while(!InterlockedCompareExchange(&stopping,0,0)) {
@@ -89,10 +143,20 @@ static DWORD WINAPI worker(void* unused) {
     unsigned char* body=NULL; size_t length=0;
     int status=http_request_referer("GET",SERVER_CATALOG_URL,SERVER_CATALOG_SOURCE,NULL,NULL,0,&body,&length,2*1024*1024,4000);
     server_catalog* result=calloc(1,sizeof(*result));
-    bool ok=status==200 && result && server_catalog_parse((char*)body,length,result);
+    bool ok=status==200 && result && server_catalog_parse((char*)body,length,result) && result->count>0;
+    if(ok) {
+      save_catalog((char*)body,length);
+      add_known_addresses(result);
+    } else if(result) {
+      EnterCriticalSection(&lock); *result=current; LeaveCriticalSection(&lock);
+      add_known_addresses(result);
+      result->saved=true;
+    }
     free(body);
     EnterCriticalSection(&lock);
     if(ok) { current=*result; current.received_at=(int64_t)time(NULL); }
+    else if(result) current=*result;
+    else current.saved=true;
     current.pending=false; current.failed=!ok; current.http_status=status;
     LeaveCriticalSection(&lock);
     free(result);
@@ -102,6 +166,9 @@ static DWORD WINAPI worker(void* unused) {
 void server_catalog_init(void) {
   if(initialized) return;
   memset(&current,0,sizeof(current)); attempted=0; stopping=0;
+  load_catalog(cache_path,&current);
+  add_known_addresses(&current);
+  current.saved=current.count>0;
   InitializeCriticalSection(&lock); initialized=true;
   wake=CreateEventW(NULL,FALSE,FALSE,NULL);
   if(wake) thread=CreateThread(NULL,0,worker,NULL,0,NULL);

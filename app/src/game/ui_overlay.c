@@ -1,3 +1,4 @@
+#include "replay_appearance.h"
 #include "ui_overlay.h"
 #include "snake_swarm.h"
 #include "input.h"
@@ -167,9 +168,11 @@ void ui_overlay(tenv* env) {
     igSetCursorPos((ImVec2){26,ctx->size[1]-(line_height*3)-24});
     hud_panel_begin();
 
+    if(!appearance_hide_duel()) {
     igTextColored((ImVec4){1, 1, 1, 0.3}, "\ueaeb");
     igSameLine(0, -1);
     igTextColored((ImVec4){1, 1, 1, 0.7}, "%d", gdata->data.kills);
+    }
 
     igTextColored((ImVec4){1, 1, 1, 0.3}, "\ue9d9");
     igSameLine(0, -1);
@@ -190,7 +193,7 @@ void ui_overlay(tenv* env) {
     igPopFont();
     // A battle dome (a small arena: official servers are 21600 across, the dome 3400): this
     // life's kills next to the length as well.
-    if (gdata->data.grd > 0 && gdata->data.grd < 10000) {
+    if (!appearance_hide_duel() && gdata->data.grd > 0 && gdata->data.grd < 10000) {
       igSameLine(0, char_sz.x * 2);
       igTextColored((ImVec4){1, 1, 1, 0.3}, "\ueaeb");
       igSameLine(0, -1);
@@ -214,7 +217,7 @@ void ui_overlay(tenv* env) {
   if (pang < 0) pang += 360;
   int dst = (int)roundf(sqrtf(px * px + py * py) * 100.0f);
 
-  if (gdata->data.gotlb) {
+  if (gdata->data.gotlb && !appearance_hide_board()) {
     igPushFont(usr->imgui_data.mono_font[usrs->lb_font_size],
                usr->imgui_data.mono_font[usrs->lb_font_size]->LegacySize);
     ImVec2 psize;

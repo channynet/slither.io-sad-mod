@@ -4,6 +4,8 @@ import sys
 import tempfile
 BUILD.mkdir(parents=True, exist_ok=True)
 subprocess.run([sys.executable, str(ROOT / 'tools/test_font_coverage.py')], check=True)
+subprocess.run([sys.executable, str(ROOT / 'tools/test_no_mod.py')], check=True)
+subprocess.run([sys.executable, str(ROOT / 'tools/test_kill_star_record.py')], check=True)
 subprocess.run([sys.executable, str(ROOT / 'tools/test_auto_update.py')], check=True)
 subprocess.run([sys.executable, str(ROOT / 'tools/test_server_tls.py')], check=True)
 test = BUILD / 'ntl_protocol_test.exe'
@@ -17,13 +19,17 @@ for folder in ['glfw/include','thermite/include','thermite/src','.tools/Vulkan-H
     flags += ['-I',str(ROOT / folder)]
 run([BIN / 'x86_64-w64-mingw32-clang.exe','-std=gnu11','-O1','-static',*flags,
      ROOT / 'tests/native_preferences_test.c', ROOT / 'app/src/game/native_preferences.c',
-     ROOT / 'app/src/game/user_settings.c', ROOT / 'app/src/external/mongoose.c',
+     ROOT / 'app/src/game/user_settings.c', ROOT / 'app/src/game/replay_appearance.c', ROOT / 'app/src/external/mongoose.c',
+     '-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
      '-lws2_32','-o',prefs_test])
 with tempfile.TemporaryDirectory(prefix='preferences-test-', dir=BUILD) as sandbox:
     result = subprocess.run([str(prefs_test)],cwd=sandbox,check=True,capture_output=True,text=True,encoding="utf-8",errors="replace")
     print(result.stdout)
 
 for name, sources, extra in [
+    ('food_appearance', ['app/src/rendering/fd_renderer.c'], [*flags,BUILD/'libvulkan-1.a']),
+    ('battle_border', [], []),
+    ('replay_pose', [], []),
     ('menu_background', ['thermite/src/external/stb/stb_image.c','thermite/src/external/stb/stb_image_write.c'], [*flags,'-DCIMGUI_NO_EXPORT','-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
     ('skin_wire', [], []),
     ('snake_swarm', ['app/src/game/snake_swarm.c'], [*flags,'-DCIMGUI_NO_EXPORT','-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
@@ -50,9 +56,11 @@ for name, sources, extra in [
     ('head_point_geometry', [], []),
     ('input_timing', [], []),
     ('server_status', ['app/src/network/server_status.c','app/src/network/server_history.c','app/src/network/server_address.c','app/src/external/mongoose.c'], ['-lws2_32']),
-    ('server_catalog', ['app/src/external/mongoose.c'], ['-lws2_32']),
+    ('server_population', ['app/src/network/server_status.c','app/src/network/server_history.c','app/src/network/server_address.c','app/src/external/mongoose.c'], ['-lws2_32']),
+    ('server_catalog', ['app/src/external/mongoose.c','app/src/network/server_history.c'], ['-lws2_32']),
+    ('server_labels', ['app/src/external/mongoose.c'], ['-lws2_32']),
     ('client_access', ['app/src/external/mongoose.c'], ['-lws2_32']),
-    ('user_settings_file', ['app/src/game/user_settings.c','app/src/game/native_preferences.c','app/src/external/mongoose.c'], [*flags,'-lws2_32']),
+    ('user_settings_file', ['app/src/game/user_settings.c','app/src/game/native_preferences.c','app/src/game/replay_appearance.c','app/src/external/mongoose.c'], [*flags,'-lws2_32','-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
     ('server_address', ['app/src/network/server_address.c','app/src/external/mongoose.c'], ['-lws2_32']),
     ('server_history', ['app/src/network/server_history.c'], []),
     ('duel_record', [], []),
@@ -64,6 +72,8 @@ for name, sources, extra in [
     ('team_minimap', [], []),
     ('gameplay_review', ['thermite/src/util/tdarray.c','app/src/network/ntl_protocol.c','app/src/external/mongoose.c'], ['-lws2_32',*flags,'-DCIMGUI_NO_EXPORT','-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
     ('network_pump', ['app/src/external/mongoose.c'], ['-D_WIN32_WINNT=0x0A00','-lws2_32']),
+    ('transport_isolation', ['app/src/external/mongoose.c'], ['-D_WIN32_WINNT=0x0A00','-lws2_32']),
+    ('link_probe_policy', [], ['-lws2_32','-liphlpapi','-lwlanapi']),
     ('present_policy', [], ['-I',str(ROOT / '.tools/Vulkan-Headers/include')]),
     ('frame_acquire', ['thermite/src/graphics/tframe_acquire.c'], [*flags,'-ffunction-sections','-fdata-sections','-Wl,--gc-sections']),
     ('perf_trace', ['app/src/game/perf_trace.c'], []),
