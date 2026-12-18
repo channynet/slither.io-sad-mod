@@ -29,8 +29,8 @@ jobs:
           checks=['Test local bot engine','Check startup ordering','Test saved skin library','Test verified external server connections','Test special skins, preferences and menu background','Test random skin generator','Test bundled bot controls and shutdown','Test HTTP response limits and tag sharing','Test updater validation and transactions','Verify architectures and signature']
           by_name={s['name']:s['conclusion'] for s in job['steps']}
           assert all(by_name.get(n)=='success' for n in checks),by_name
-          first=subprocess.check_output(['gh','api',repo+'actions/jobs/155256555671/logs']).decode()
-          control=subprocess.check_output(['gh','api',repo+'actions/jobs/155272857049/logs']).decode()
+          first=subprocess.check_output(['gh','api','--allow-escape-sequences',repo+'actions/jobs/155256555671/logs']).decode()
+          control=subprocess.check_output(['gh','api','--allow-escape-sequences',repo+'actions/jobs/155272857049/logs']).decode()
           for log in (first,control):
               assert 'newIndirectArgumentEncoderWithLayout' in log
               assert 'Apple Paravirtual device' in log
@@ -53,7 +53,9 @@ jobs:
           otool -L dist/SlitherNative.app/Contents/MacOS/SlitherNative
       - name: Include corresponding source
         if: always()
-        run: git archive --format=zip --output=dist/SlitherNative-source.zip HEAD
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/SlitherNative-source.zip HEAD
       - uses: actions/upload-artifact@v4
         if: always()
         with:
