@@ -1,3 +1,11 @@
+## 2.6-ntl0.124 — 게임 배경 이미지
+
+- 사용자는 게임 중 마침표 키를 두 번 눌러 Settings를 엽니다. Display 탭의 Game background에서 Choose game image를 누릅니다.
+- 클라이언트는 이미지를 맵에 반복 배치합니다. 사용자 시점과 확대 배율에 따라 배경도 움직입니다. Normal mode와 Assist mode의 Background scale에서 무늬 크기를 조절합니다.
+- 클라이언트는 PNG, JPG, BMP 파일을 지원합니다. 파일 크기는 16MB 이하입니다. 가로와 세로는 각각 4096픽셀 이하입니다.
+- 클라이언트는 이미지를 개인 데이터 폴더의 `game-background.image`에 저장합니다. 메뉴 배경은 별도로 유지됩니다. Restore grid는 게임 배경만 기본 격자로 되돌립니다.
+- 사용자는 Show background를 켜고 No mod visuals를 꺼야 게임 배경 이미지를 볼 수 있습니다. 이미지를 고르는 동안에도 게임은 계속 진행됩니다.
+
 ## 2.6-ntl0.123 — 무지개 스킨 공유
 
 - Rainbow 스킨을 외형 공유 서버로 전송하고 다른 클라이언트에서 표시합니다.

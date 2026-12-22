@@ -75,6 +75,8 @@ typedef struct renderer {
 } renderer;
 
 renderer* renderer_create(tenv* env);
+// The caller owns the image. NULL selects the built-in procedural background.
+void renderer_game_background(renderer* r, tcontext* ctx, const texture* image);
 void renderer_render(renderer* r, tcontext* ctx, vec4 clear_color);
 void renderer_render_cursor(renderer* r, tcontext* ctx);
 void renderer_destroy(renderer* r, tcontext* ctx);

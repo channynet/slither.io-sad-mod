@@ -248,8 +248,7 @@ renderer* renderer_create(tenv* env) {
 
   r->global.viewport[0] = r->size[0];
   r->global.viewport[1] = r->size[1];
-  r->global.bg_size[0] = r->bg_tex->size[0];
-  r->global.bg_size[1] = r->bg_tex->size[1];
+  r->global.bg_size[0] = r->global.bg_size[1] = 0;
   r->global.bg_color[0] = 1;
   r->global.bg_color[1] = 1;
   r->global.bg_scale = 1;
@@ -373,6 +372,22 @@ static bool border_on_screen(const renderer* r) {
   float dx = fmaxf(fabsf(cx), fabsf(w - cx)), dy = fmaxf(fabsf(cy), fabsf(h - cy));
   float inside = z * r->global.bd_radius - 2;          // transparent within this many pixels
   return inside <= 0 || dx * dx + dy * dy >= inside * inside;
+}
+
+void renderer_game_background(renderer* r, tcontext* ctx, const texture* image) {
+  VkDescriptorImageInfo info = {r->linear_sampler, image ? image->view : r->bg_tex->view,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  // Only on replacement. All frame slots must stop sampling the previous image.
+  vkQueueWaitIdle(ctx->queue);
+  for (int i = 0; i < ctx->fif; ++i) {
+    VkWriteDescriptorSet write = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = r->global_set[i], .dstBinding = 2, .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &info};
+    vkUpdateDescriptorSets(ctx->device, 1, &write, 0, NULL);
+  }
+  r->global.bg_size[0] = image ? image->size[0] : 0;
+  r->global.bg_size[1] = image ? image->size[1] : 0;
 }
 
 void renderer_render(renderer* r, tcontext* ctx, vec4 clear_color) {

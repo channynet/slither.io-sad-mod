@@ -35,6 +35,13 @@ float4 fs_main(vs_output input) {
     float shade=lerp(0.035,0.085,bevel);
     return float4(float3(shade*.90,shade*.97,shade)*global.bg_color,global.bg_opacity);
   }
+  if(global.bg_size.x > 0.0) {
+    // Sample in world space. The repeat sampler wraps both axes across the map.
+    float2 tile = global.bg_size * max(global.bg_scale, 0.05);
+    float4 image = bg_tex.Sample(wp / tile);
+    float3 color = lerp(float3(0.19), image.rgb, image.a);
+    return float4(color * global.bg_color, global.bg_opacity);
+  }
   // NTL Grid's interior line pitch: ~102.5 x 86.5 world units.
   // Only spacing is retained; no texture, bevel, rounded corner or tile shading.
   float2 cell = wp / (float2(102.5, 86.5) * max(global.bg_scale, 0.05));

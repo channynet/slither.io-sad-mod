@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define BACKGROUND_PATH "menu-background.image"
+#define GAME_BACKGROUND_PATH "game-background.image"
 #define BACKGROUND_MAX_BYTES (16 * 1024 * 1024)
 
 // Validate and save the same bounded byte buffer, even if the source changes.
@@ -34,13 +35,15 @@ static unsigned char* read_image(FILE* file, size_t* length,
   return bytes;
 }
 
-static bool save_image(const unsigned char* bytes,size_t length) {
-  const char* temp=BACKGROUND_PATH ".tmp";
+static bool save_image(const char* path,const unsigned char* bytes,size_t length) {
+  char temp[128];
+  int n=snprintf(temp,sizeof(temp),"%s.tmp",path);
+  if(n<0 || (size_t)n>=sizeof(temp)) return false;
   FILE* file=fopen(temp,"wb");
   if(!file) return false;
   bool ok=fwrite(bytes,1,length,file)==length;
   if(fclose(file)) ok=false;
-  if(ok) ok=MoveFileExA(temp,BACKGROUND_PATH,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+  if(ok) ok=MoveFileExA(temp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
   if(!ok) remove(temp);
   return ok;
 }

@@ -18,7 +18,8 @@ int main(void) {
     unsigned char* pixels=NULL; size_t length=0;
     unsigned char* bytes=read_image(fopen(paths[i],"rb"),&length,&pixels,&w,&h);
     assert(bytes && pixels && w==width && h==height);
-    assert(save_image(bytes,length));
+    assert(save_image(BACKGROUND_PATH,bytes,length));
+    assert(save_image(GAME_BACKGROUND_PATH,bytes,length));
     free(bytes); stbi_image_free(pixels);
     assert(remove(paths[i])==0);
     // The original may move or disappear; the saved background remains readable.
@@ -26,8 +27,16 @@ int main(void) {
     assert(bytes && pixels && w==width && h==height);
     // A failed replacement must preserve the previous background.
     assert(CreateDirectoryA(BACKGROUND_PATH ".tmp",NULL));
-    assert(!save_image((unsigned char*)"bad",3));
+    assert(!save_image(BACKGROUND_PATH,(unsigned char*)"bad",3));
     assert(RemoveDirectoryA(BACKGROUND_PATH ".tmp"));
+    assert(CreateDirectoryA(GAME_BACKGROUND_PATH ".tmp",NULL));
+    assert(!save_image(GAME_BACKGROUND_PATH,(unsigned char*)"bad",3));
+    assert(RemoveDirectoryA(GAME_BACKGROUND_PATH ".tmp"));
+    unsigned char* game_pixels=NULL; size_t game_length=0;
+    unsigned char* game=read_image(fopen(GAME_BACKGROUND_PATH,"rb"),&game_length,&game_pixels,&w,&h);
+    assert(game && game_length==length && !memcmp(game,bytes,length));
+    free(game); stbi_image_free(game_pixels);
+    assert(remove(GAME_BACKGROUND_PATH)==0);
     free(bytes); stbi_image_free(pixels);
     bytes=read_image(fopen(BACKGROUND_PATH,"rb"),&length,&pixels,&w,&h);
     assert(bytes && pixels && w==width && h==height);
@@ -46,6 +55,6 @@ int main(void) {
   assert(!read_image(fopen("wide.png","rb"),&length,&pixels,&w,&h));
   assert(remove(BACKGROUND_PATH)==0);
   assert(!read_image(fopen(BACKGROUND_PATH,"rb"),&length,&pixels,&w,&h));
-  puts("PASS: PNG/JPG/BMP, full resolution, persistence, failed replacement, invalid/oversize images, reset");
+  puts("PASS: separate game/menu backgrounds, PNG/JPG/BMP, persistence, failed replacement, invalid/oversize images, reset");
   return 0;
 }
