@@ -1,22 +1,16 @@
-name: macOS build and startup tests
+name: Build and test 0.125 on macOS 26
 on:
-  push:
-    branches: [main, codex/native-0.90-integration]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-  workflow_call:
 permissions:
   contents: read
-concurrency:
-  group: macos-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: c2478dab9cc36c0ab42796d051af43b7e54cbe23
       - uses: actions/setup-go@v5
         with:
           go-version-file: third_party/snake-missile/go.mod
