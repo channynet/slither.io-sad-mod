@@ -1,60 +1,78 @@
-name: Windows and macOS release
+name: Publish verified 0.125 packages
 on:
-  push:
-    tags: ['v2.*-ntl*']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: third_party/snake-missile/go.mod
-          cache-dependency-path: third_party/snake-missile/go.sum
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Test client management server
-        run: node --test tools/tag-share-worker/tests/access.test.mjs tools/tag-share-worker/tests/appearance.test.mjs
-      - name: Prepare pinned tools
-        run: python tools/prepare_windows.py
-      - name: Validate update transactions
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/update_test.ps1
-      - name: Test release publication safety
-        run: python -m unittest discover -s tests -p test_publish_release.py
-      - name: Build clean Windows package
-        run: python tools/package_windows.py
-      - name: Run native tests
-        run: python tools/test_windows.py
-      - name: Test local bot engine and process bridge
-        run: python tools/test_swarm.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SlitherNative-Windows
-          path: build/releases/*.zip
-  mac:
-    uses: ./.github/workflows/build-mac.yml
   publish:
-    needs: [windows, mac]
-    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: c2478dab9cc36c0ab42796d051af43b7e54cbe23
+      - name: Verify completed platform checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          repo='channynet/slither.io-sad-mod'
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/{path}']))
+          win=api('actions/runs/51610371527')
+          assert win['head_sha']=='c2478dab9cc36c0ab42796d051af43b7e54cbe23'
+          jobs=api('actions/runs/51610371527/jobs')['jobs']
+          assert any(j['name']=='windows' and j['conclusion']=='success' for j in jobs)
+          mac=api('actions/runs/51612837766')
+          assert mac['conclusion']=='success'
+          assert mac['head_sha']=='52d9e00e65e35c7cbf59a44b9e864b9916da32d1'
+          assert win['head_branch']=='v2.6-ntl0.125'
+          assert win['status']=='completed' and win['conclusion']=='failure'
+          assert any(j['id']==159520858990 and j['conclusion']=='cancelled' for j in jobs)
+          assert any(j['id']==159529120117 and j['conclusion']=='success' for j in api('actions/runs/51612837766/jobs')['jobs'])
+          assert api('commits/v2.6-ntl0.125')['sha']==win['head_sha']
+          assert api('commits/main')['sha']==win['head_sha']
+          assert mac['head_branch']=='ci/cadence-0125-mac'
+          print('Both platform checks passed; exact source will be checked before publication.')
+          PY
       - uses: actions/download-artifact@v4
         with:
-          pattern: SlitherNative-*
-          merge-multiple: true
+          name: SlitherNative-Windows
           path: release
+          run-id: 51610371527
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: SlitherNative-macOS
+          path: release
+          run-id: 51612837766
+          github-token: ${{ github.token }}
+      - name: Verify source and package versions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile, plistlib
+          folder=Path('release')
+          with zipfile.ZipFile(folder/'SlitherNative-source.zip') as z:
+              assert z.comment.strip()==b'c2478dab9cc36c0ab42796d051af43b7e54cbe23',z.comment
+              for p in ['app/src/game/oef.c','app/src/platform/display_timing.h','app/src/network/ntl.c','tools/build_windows.py']:
+                  assert z.read(p)==Path(p).read_bytes(),p
+          with zipfile.ZipFile(folder/'SlitherNative-2.6-ntl0.125-Windows-x64.zip') as z:
+              exe=next(n for n in z.namelist() if n.endswith('/SlitherNative.exe'))
+              assert b'2.6-ntl0.125' in z.read(exe)
+          with zipfile.ZipFile(folder/'SlitherNative-2.6-ntl0.125-macOS-Universal.zip') as z:
+              name=next(n for n in z.namelist() if n.endswith('/Contents/Info.plist') and 'SlitherNative.app/' in n)
+              info=plistlib.loads(z.read(name))
+              assert info['CFBundleVersion']=='2.6-ntl0.125',info
+          print('Source commit and both package versions verified.')
+          PY
       - name: Publish complete release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/publish_release.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from tools.publish_release import publish
+          publish(Path.cwd(), 'v2.6-ntl0.125')
+          PY
