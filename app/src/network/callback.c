@@ -726,7 +726,14 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     }
     else if (alen >= 6 && a[1] == 'F') video_export_marker((uint32_t)a[2] << 24 | a[3] << 16 | a[4] << 8 | a[5]);
     else if (alen >= 16 && a[1] == 'R') replay_bar_state(a + 2, alen - 2);
+    else if (alen == 16 && a[1] == 'T' && gdata->data.replay_mode) {
+      memcpy(gdata->data.replay_started, a + 2, 14);
+      gdata->data.replay_started[14] = 0;
+    }
+    else if (alen >= 3 && a[1] == 'Q' && gdata->data.replay_pick) replay_bar_shorts(a + 2, alen - 2);
+    else if (alen >= 8 && a[1] == 'q' && gdata->data.replay_pick) replay_bar_ranges(a + 2, alen - 2);
     else if (alen >= 3 && a[1] == 'P') {
+      replay_bar_shorts(NULL, 0);
       gdata->data.replay_mode = a[2];
       gdata->data.replay_pick = a[2] == 1;
       if (!gdata->data.replay_pick) {
@@ -999,9 +1006,11 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
         k++;
         if (k >= GD_EEZ) k = 0;
       }
-      o->fx = o->fxs[o->fpos];
-      o->fy = o->fys[o->fpos];
-      o->fchl = o->fchls[o->fpos];
+      // Keep the displayed head continuous between frames. Sampling the
+      // whole tick here would undo the fractional correction in oef().
+      o->fx -= dx;
+      o->fy -= dy;
+      o->fchl -= dchl;
       o->ftg = GD_EEZ;
       if (is_my_snake) {
         float lvx = gdata->data.view_xx;
@@ -1052,6 +1061,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     }
     gdata->data.flx_tg = GD_FLXC;
   } else if (cmd == 'F') {
+    if (alen < 3 || (alen-3)%4) return;
+    game_record_food(a, alen);
     int sx = a[m];
     m++;
     int sy = a[m];
@@ -1083,9 +1094,11 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
                    .xx = xx,
                    .yy = yy,
                    .rsp = 3,
-                   .rad = 1e-5,
+                   .fr = gdata->data.replay_mode ? 1 : 0,
+                   .rad = gdata->data.replay_mode ? 1 : 1e-5,
                    .sz = rad,
-                   .lrrad = 1e-5,
+                   .lrrad = gdata->data.replay_mode ? 1 : 1e-5,
+                   .rx = xx, .ry = yy,
                    .gfr = rand() % 64,
                    .gr = 0.65f + 0.1f * rad,
                    .wsp = (2 * ((float)rand() / RAND_MAX) - 1) * 0.0225f,
@@ -1093,6 +1106,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
                    .sy = sy}));
     }
   } else if (cmd == 'b' || cmd == 'f') {
+    if (dlen < 3 || dlen > 6) return;
     int sx, sy;
     if (dlen >= 5) {
       sx = a[m];
@@ -1120,6 +1134,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     } else
       cv = gdata->data.lfcv;
     float rad = a[m] / 5.0f;
+    // Expand omitted sector/colour bytes now. Rapid 'b' drops are simulated by the replay server.
+    if (cmd == 'f') game_record_food((uint8_t[]){'f', sx, sy, rx, ry, cv, a[m]}, 7);
     m++;
     tdarray_push(&gdata->data.foods,
                  (&(food){.id = id,
@@ -1137,6 +1153,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
                           .sx = sx,
                           .sy = sy}));
   } else if (cmd == 'c' || cmd == 'C' || cmd == '<') {
+    int coords = dlen - (cmd == '<' ? 2 : 0);
+    if (coords != 2 && coords != 4) return;
     int id;
     int ebid = -1;
     int sx, sy, rx, ry;
@@ -1163,6 +1181,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       gdata->data.lfesid = ebid;
     } else if (cmd == 'C')
       ebid = gdata->data.lfesid;
+    if (ebid >= 0) game_record_food((uint8_t[]){'<', sx, sy, rx, ry, ebid>>8, ebid&255}, 7);
+    else game_record_food((uint8_t[]){'c', sx, sy, rx, ry}, 5);
 
     int cm1 = (int)tdarray_length(gdata->data.foods) - 1;
     for (int i = cm1; i >= 0; i--) {
@@ -1184,6 +1204,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       }
     }
   } else if (cmd == 'w') {
+    if (alen != 3) return;
+    game_record_food(a, alen);
     int xx = a[m];
     m++;
     int yy = a[m];
@@ -1567,6 +1589,7 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
   game_data* gdata = &usr->gdata;
 
   if (ev == MG_EV_OPEN) {
+    gdata->motion_recovery_until_ms = 0;
     end_reason[0]=0; opened_at=perf_now();
     reconnect_gap=last_end_at>0?(opened_at-last_end_at)/1000.0:-1; last_data_at=0; close_code=-1;
     trail_in_n=trail_out_n=0; unsent_at_close=0; c->ws_send_hook=sent_hook;
@@ -1590,7 +1613,13 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
   } else if (ev == MG_EV_WS_MSG) {
     struct mg_ws_message* msg = (struct mg_ws_message*)ev_data;
     uint8_t* a = (uint8_t*)msg->data.buf;
-    last_data_at = perf_now();
+    double received = perf_now();
+    // A live stream can deliver several turns and head points in a single frame
+    // after a stall. Allow the correction curve plus 300 ms to settle.
+    if (last_data_at > 0 && received - last_data_at >= 150 && gdata->data.follow_view &&
+        !gdata->data.replay_mode && game_record_public_address(usr->usrs.ipv4))
+      gdata->motion_recovery_until_ms = gdata->data.ctm + (GD_EEZ - 1) * 8 + 300;
+    last_data_at = received;
     if (msg->data.len == 0) return;
     int m = 0;
     if (a[m] < 32) {

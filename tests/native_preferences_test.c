@@ -32,6 +32,7 @@ int main(void) {
   assert(p.team_name_emphasis && !p.face_smile && !p.face_claws);
   assert(p.wifi_low_latency); p.wifi_low_latency=false;
   assert(!p.path_retry); p.path_retry=true;
+  assert(!p.disable_space_boost); p.disable_space_boost=true;
   assert(p.swarm_count==1 && p.swarm_mode==0 && !p.swarm_boost);
   p.swarm_count=25;p.swarm_mode=4;p.swarm_direction=270;p.swarm_boost=true;
   assert(p.bot_smart && p.bot_length==2000); p.bot_smart=false; p.bot_length=3500;
@@ -61,6 +62,7 @@ int main(void) {
   assert(!q.uniform_names && q.name_color[0]==.125f);
   assert(!q.team_name_emphasis && q.face_smile && q.face_claws);
   assert(!q.wifi_low_latency && q.path_retry);
+  assert(q.disable_space_boost);
   assert(q.swarm_count==25 && q.swarm_mode==4 && q.swarm_direction==270 && q.swarm_boost);
   assert(!q.bot_smart && q.bot_length==3500);
   assert(!q.threat_zoom);
@@ -110,6 +112,7 @@ int main(void) {
   assert(!memcmp(&p,&q,sizeof(p)));
   fputs("{\"version\":2,\"frame_cap\":1,\"render_scale\":2,\"team_panel\":false,\"fullscreen\":true}",legacy); fclose(legacy);
   assert(native_preferences_load("legacy.json",&q));
+  assert(!q.disable_space_boost);
   assert(q.special_skin==0);
   assert(!q.no_mod_visuals);
   assert(!q.gpu_saving);

@@ -1,4 +1,5 @@
 #include "game/loop.h"
+#include "game/oef.h"
 #include "game/snake_swarm.h"
 #include "platform/auto_update.h"
 #include "ui/text_input_ime.h"
@@ -277,6 +278,9 @@ void trender(tenv* env) {
     igEnd();
   }
   ntl_frame(env);
+  // All world overlays have used the same camera. Restore the steering origin.
+  if (gdata->curr_screen == PLAYING && gdata->conn == CONNECTED && !death_review.frozen)
+    follow_camera(env, false);
   ntl_tag_server_tick(env);
   tag_share_tick(env);
   native_preferences_tick(&usr->usrs,false);
@@ -294,6 +298,8 @@ void trender(tenv* env) {
       if(gdata->curr_screen==PLAYING && gdata->conn==CONNECTED && gdata->data.follow_view && get_snake(gdata,gdata->data.snake_id))
         death_review.last_frame=ctx->current_frame;
     }
+    // Record new glyphs outside the render pass, on the frame's own command buffer.
+    igImplVulkan_PrepareTextures(igGetDrawData(), ctx->frames[ctx->current_frame].cmd, ctx->current_frame);
     tcontext_clear(ctx, (vec4){0, 0, 0, 1.0f});
     double ui_start=perf_now();
     renderer_gpu_ui(usr->r, ctx, false);

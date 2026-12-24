@@ -61,6 +61,7 @@ typedef struct snake {
   float wsep;
   float sep;
   float fchl;
+  float display_vx, display_vy;   // previous displayed displacement per 8 ms tick
 
   float fxs[GD_EEZ];
   float fys[GD_EEZ];

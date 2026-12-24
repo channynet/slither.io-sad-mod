@@ -13,6 +13,8 @@
 #include <stdint.h>
 
 void replay_bar_state(const uint8_t* p, int len);   // '~' 'R' without those two bytes
+void replay_bar_shorts(const uint8_t* p, int len);  // '~' 'Q' reset flag + whole rows of UTF-8 text
+void replay_bar_ranges(const uint8_t* p, int len);  // '~' 'q' pairs of u24 centiseconds for this recording
 void replay_bar_notice(const uint8_t* p, int len);  // '~' 'E' without those two bytes: shown for a while
 void replay_bar_draw(tenv* env);                     // in the game loop, after the overlay
 bool replay_bar_captured(void);                      // the pointer is on the bar (no snake picking)

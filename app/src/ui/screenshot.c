@@ -11,6 +11,8 @@
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <direct.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
 #define make_folder(p) _mkdir(p)
 #define SEP "\\"
 #else
@@ -18,10 +20,50 @@
 #define SEP "/"
 #endif
 
-typedef struct { unsigned char* pixels; int w, h; bool bgra; char path[260]; } job;
+typedef struct {
+  unsigned char* pixels;
+  int w, h;
+  bool bgra;
+  char path[260];
+#ifdef _WIN32
+  HWND owner;
+#endif
+} job;
 static volatile LONG busy;              // a PNG is being written
-static volatile LONG done;              // 1 saved, 2 failed: the saver tells the next frame
-static char done_path[260];
+enum { FILE_FAILED=1, COPY_FAILED=2 };
+static volatile LONG errors;
+
+#ifdef _WIN32
+// Windows bitmap rows run bottom to top. Reuse the same opaque RGBA frame as the PNG.
+static bool copy_image(const job* j) {
+  size_t stride = (size_t)j->w * 4;
+  HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + stride * j->h);
+  if (!data) return false;
+  BITMAPINFOHEADER* header = GlobalLock(data);
+  if (!header) { GlobalFree(data); return false; }
+  *header = (BITMAPINFOHEADER){.biSize=sizeof(*header), .biWidth=j->w, .biHeight=j->h,
+                               .biPlanes=1, .biBitCount=32, .biCompression=BI_RGB};
+  for (int y=0; y<j->h; y++) {
+    const unsigned char* src = j->pixels + y * stride;
+    unsigned char* dst = (unsigned char*)(header+1) + (j->h-1-y)*stride;
+    for (int x=0; x<j->w; x++, src+=4, dst+=4) {
+      dst[0]=src[2]; dst[1]=src[1]; dst[2]=src[0]; dst[3]=255;
+    }
+  }
+  GlobalUnlock(data);
+  bool copied = false;
+  for (int i=0; i<10; i++) {
+    if (OpenClipboard(j->owner)) {
+      copied = EmptyClipboard() && SetClipboardData(CF_DIB, data) != NULL;
+      CloseClipboard();
+      break;
+    }
+    Sleep(5);
+  }
+  if (!copied) GlobalFree(data);  // on success Windows owns the memory
+  return copied;
+}
+#endif
 
 void screenshot_name(char* out, size_t capacity, int year, int month, int day, int hour, int minute, int second, int serial) {
   if (serial > 1) snprintf(out, capacity, "screenshots" SEP "slither-%04d%02d%02d-%02d%02d%02d-%d.png", year, month, day, hour, minute, second, serial);
@@ -36,6 +78,10 @@ static DWORD WINAPI save(void* arg) {
     if (j->bgra) { unsigned char t = p[0]; p[0] = p[2]; p[2] = t; }
     p[3] = 255;
   }
+  LONG failed = 0;
+#ifdef _WIN32
+  if (j->owner && !copy_image(j)) failed |= COPY_FAILED;
+#endif
   stbi_write_png_compression_level = 6;
   if (!strncmp(j->path, "capture", 7)) {     // test series: a quarter size, written fast
     int w = j->w / 4, h = j->h / 4;
@@ -45,16 +91,16 @@ static DWORD WINAPI save(void* arg) {
     j->w = w; j->h = h;
     stbi_write_png_compression_level = 1;
   }
-  int ok = stbi_write_png(j->path, j->w, j->h, 4, j->pixels, j->w * 4);
-  snprintf(done_path, sizeof(done_path), "%s", j->path);
+  if (!stbi_write_png(j->path, j->w, j->h, 4, j->pixels, j->w * 4)) failed |= FILE_FAILED;
   free(j->pixels); free(j);
-  InterlockedExchange(&done, ok ? 1 : 2);
+  if (failed) InterlockedExchange(&errors, failed);
   InterlockedExchange(&busy, 0);
   return 0;
 }
 
 void screenshot_request(tenv* env) {
-  if (busy || env->ctx->capture_request || env->ctx->capture_pending || env->ctx->capture_ready) return;
+  // One readback can overlap the previous PNG write. Never queue a later scene for a busy slot.
+  if (env->ctx->capture_request || env->ctx->capture_pending || (busy && env->ctx->capture_ready)) return;
   if (!env->ctx->can_capture) { toast_show("Screenshots are unavailable with this graphics configuration", 1, .55f, .45f, 3); return; }
   env->ctx->capture_request = true;
 }
@@ -81,14 +127,22 @@ void screenshot_frame(tenv* env) {
     if (!timespec_get(&wall, TIME_UTC)) wall.tv_sec = time(NULL);
     series_ms = (unsigned long long)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
   }
-  LONG result = InterlockedExchange(&done, 0);
-  if (result == 2)            // saved: no notice (only a failure is shown) toast_show("스크린샷을 저장하지 못했습니다 (screenshots 폴더를 확인해 주세요)", 1, .45f, .4f, 4);
-  if (ctx->capture_failed) { ctx->capture_failed = false; toast_show("Could not capture screenshot", 1, .45f, .4f, 3); }
-  if (!ctx->capture_ready) return;
+  LONG failed = InterlockedExchange(&errors, 0);
+  if (failed & FILE_FAILED) toast_show("Could not save screenshot file", 1, .45f, .4f, 4);
+  if (failed & COPY_FAILED) toast_show("Could not copy screenshot to clipboard", 1, .45f, .4f, 4);
+  if (ctx->capture_failed) {
+    ctx->capture_failed = false;
+    series_shot = false;
+    toast_show("Could not capture screenshot", 1, .45f, .4f, 3);
+  }
+  if (!ctx->capture_ready || busy) return;
   job* j = malloc(sizeof(job));
-  if (!j) { free(ctx->capture_pixels); ctx->capture_pixels = NULL; ctx->capture_ready = false; return; }
+  if (!j) { free(ctx->capture_pixels); ctx->capture_pixels = NULL; ctx->capture_ready = false; series_shot=false; return; }
   j->pixels = ctx->capture_pixels; j->w = ctx->capture_w; j->h = ctx->capture_h; j->bgra = ctx->capture_bgra;
   ctx->capture_pixels = NULL; ctx->capture_ready = false;
+#ifdef _WIN32
+  j->owner = series_shot ? NULL : glfwGetWin32Window(env->wnd->handle);
+#endif
   if (series_shot) {
     series_shot = false;
     make_folder("capture");

@@ -147,22 +147,22 @@ void ui_title_screen(tenv* env) {
       }
       igSeparatorText("Recent servers");
     }
-    igTextDisabled("Server  |  Players (last connection)  |  Ping      Saved %d/%d",recent_servers.count,SERVER_HISTORY_LIMIT);
+    igTextDisabled("Server  |  Players  |  Ping      Saved %d/%d",recent_servers.count,SERVER_HISTORY_LIMIT);
     igSeparator();
     int forget=-1;
     for(int i=0;i<recent_servers.count;i++) {
       const char* address=recent_servers.addresses[i];
-      server_status_request(address);
       server_status status; server_status_get(address,&status);
       char population[80],ping[80],label[500],address_label[300];
       long long age=status.players_at>0?(long long)time(NULL)-status.players_at:0;
       if(age<0) age=0;
-      if(status.players<0) snprintf(population,sizeof(population),"Player count unknown");
-      else if(age<60) snprintf(population,sizeof(population),"%d players · %lld seconds ago",status.players,age);
-      else if(age<3600) snprintf(population,sizeof(population),"%d players · %lld minutes ago",status.players,age/60);
-      else snprintf(population,sizeof(population),"%d players · %lld hours ago",status.players,age/3600);
-      if(status.pending) snprintf(ping,sizeof(ping),"Measuring");
-      else if(status.failed) snprintf(ping,sizeof(ping),"No response");
+      const char* state=status.population_pending?"Checking":status.population_failed?"No reply":"";
+      if(status.players<0) snprintf(population,sizeof(population),"%s",*state?state:"Unknown");
+      else snprintf(population,sizeof(population),"%s%s%d players · %lld%s ago",
+                    state,*state?" · ":"",status.players,age<60?age:age<3600?age/60:age/3600,
+                    age<60?"s":age<3600?"m":"h");
+      if(status.pending) snprintf(ping,sizeof(ping),"Ping...");
+      else if(status.failed) snprintf(ping,sizeof(ping),"No reply");
       else if(status.ping_ms==0) snprintf(ping,sizeof(ping),"<1 ms");
       else if(status.ping_ms>0) snprintf(ping,sizeof(ping),"%d ms%s",status.ping_ms,status.game_ping?" (game)":"");
       else snprintf(ping,sizeof(ping),"Ping unknown");
@@ -174,7 +174,11 @@ void ui_title_screen(tenv* env) {
       if(igIsItemHovered(0)) ui_set_tooltip("Remove this server from the list");
       igSameLine(0,-1);
       if(igSelectable_Bool(label,!strcmp(usrs->ipv4,address),0,(ImVec2){0})) strcpy(usrs->ipv4,address);
-      if(igIsItemHovered(0)) ui_set_tooltip("Ping: median of 3 /ptc responses from this address. Gameplay ping may differ.\nPlayers: the last count reported by the server. Updated while playing.");
+      if(igIsItemVisible()) {
+        server_status_request_population(address);
+        server_status_request(address);
+      }
+      if(igIsItemHovered(0)) ui_set_tooltip("Ping: median of 3 /ptc responses. Gameplay ping may differ.\nPlayers: last successful count, including bots and the checking snake. Visible servers refresh every 60 seconds.");
       igPopID();
     }
     if(forget>=0) {

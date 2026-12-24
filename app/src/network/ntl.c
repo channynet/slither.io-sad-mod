@@ -30,6 +30,10 @@
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <mmsystem.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include "../platform/display_timing.h"
+static display_timing display_clock;
 #else
 #include "../platform/compat.h"
 #include <curl/curl.h>
@@ -79,7 +83,6 @@ static LARGE_INTEGER frequency;
 static double next_frame, last_frame, stats_at;
 static float samples[600], average, p99;
 static int sample_count, sample_next, slow_frames;
-static const int caps[]={60,120,0};
 static double now_ms(void) { LARGE_INTEGER q; QueryPerformanceCounter(&q); return q.QuadPart*1000.0/frequency.QuadPart; }
 static void copy(char* dst, size_t cap, const char* src) { snprintf(dst,cap,"%s",src); }
 static void log_line(const char* nick, const char* text) {
@@ -289,6 +292,7 @@ void ntl_destroy(void) {
   SecureZeroMemory(&shared,sizeof(shared)); SecureZeroMemory(auth,sizeof(auth)); SecureZeroMemory(team,sizeof(team));
   SecureZeroMemory(&profiles,sizeof(profiles));
 #ifdef _WIN32
+  display_timing_close(&display_clock);
   timeEndPeriod(1);
 #else
   curl_global_cleanup();
@@ -903,7 +907,11 @@ void ntl_display_settings(tenv* env) {
   ui_set_item_tooltip("Start every game at this zoom (1.00 is default; lower values zoom out).\nPress X to restore it. The wheel and M/N still adjust zoom manually.");
   igCheckbox("Threat zoom while holding Q",&native_prefs.threat_zoom);
   ui_set_item_tooltip("Zoom in for nearby threats and out for threats from several directions. Release Q to restore your zoom.\nManual wheel, M/N or X input pauses automatic zoom for 3 seconds. Applies only while playing directly.");
-  igTextWrapped("Z: Save a PNG screenshot in the game's screenshots folder.");
+#ifdef _WIN32
+  igTextWrapped("Z or Ctrl+Shift+S: Copy the game window to the clipboard and save a PNG in the screenshots folder.");
+#else
+  igTextWrapped("Z or Ctrl+Shift+S: Save a PNG in the screenshots folder.");
+#endif
   igSeparatorText("Snake graphics (double-press 7 to cycle)");
   igCheckbox("Hide food, including moving food",&native_prefs.hide_food);
   ui_set_item_tooltip("Hide food rendering. The green Battle Dome border remains visible. Eating and game rules are unchanged.");
@@ -944,6 +952,9 @@ void ntl_gameplay_settings(tenv* env) {
   game_data* game=&env->usr->gdata;
   igCheckbox("Freeze on death · Ctrl+F4",&native_prefs.death_freeze);
   ui_set_item_tooltip("Hold the last game frame before the death notification. Overrides automatic restart. R restarts; Esc returns to the menu.");
+
+  igCheckbox("Disable Space boost",&native_prefs.disable_space_boost);
+  ui_set_item_tooltip("Ignore Space for boosting during manual play and autopilot. Left click, Up Arrow and Shift still work. You can still type spaces in chat.");
 
   igSeparatorText("Safewall");
   igCheckbox("Enable Safewall",&native_prefs.safe_wall);
@@ -1092,23 +1103,58 @@ static void pace_nap(double ms) {
 }
 void ntl_pace(tenv* env) {
   double pace_start=perf_now();
-  int limit=native_prefs.gpu_saving ? 60 : caps[cap_choice]; double now=now_ms();
+  game_data* game=&env->usr->gdata;
+  // Rendering can span an input deadline or a reply. Service the socket before
+  // the first nap (or the next event loop for uncapped play), on the game thread.
+  if(game->curr_screen==PLAYING && game->conn==CONNECTED && !game->closed &&
+     game->connection && !game->connection->is_closing &&
+     (game->connection->send.len || pace_start-game->network_polled_at>=1.0 ||
+      (game->ping_tracker.pending && game_pending_bytes(game->connection)))) {
+    server_service(env);
+  }
+  int limit=native_prefs.gpu_saving ? 60 : frame_limit_fps(cap_choice); double now=now_ms();
   if(!limit) { next_frame=now; perf_mark(); return; }
   double remaining=frame_pacer_next(&next_frame,now,1000.0/limit);
+#ifdef _WIN32
+  static unsigned phase_frame;
+  if (limit==60 && env->config.fullscreen && env->ctx->present_mode==VK_PRESENT_MODE_FIFO_KHR &&
+      game->curr_screen==PLAYING && game->conn==CONNECTED && !game->data.replay_mode &&
+      !death_review.frozen && remaining>1 && (++phase_frame & 3)==0 &&
+      glfwGetWindowAttrib(env->wnd->handle,GLFW_FOCUSED)) {
+    HMONITOR monitor=MonitorFromWindow(glfwGetWin32Window(env->wnd->handle),MONITOR_DEFAULTTONULL);
+    double lead=display_lead_ms(&display_clock,monitor,env->ctx->size[1]);
+    now=now_ms();
+    next_frame+=frame_phase_delay(lead,next_frame-now);
+    remaining=next_frame-now;
+  }
+  bool checked_events=false;
+#endif
   // Browser sockets are serviced independently of requestAnimationFrame.
   // Keep our socket and input responsive while maintaining the selected cap.
   // Short naps on a precise timer, then a short spin for the last fraction of a millisecond:
   // the spin used to be up to 1 ms every frame (about 6% of a CPU core at 60 FPS).
   while(remaining>PACE_SPIN_MS) {
+#ifdef _WIN32
+    // Drain one pending batch inside the frame budget. The regular poll
+    // still collects late input before rendering. Never resize the GPU here.
+    if(!checked_events && remaining<=7.0 && remaining>=1.0 &&
+       game->curr_screen==PLAYING && game->conn==CONNECTED && !game->closed) {
+      checked_events=true;
+      if(HIWORD(GetQueueStatus(QS_INPUT|QS_POSTMESSAGE|QS_SENDMESSAGE))) {
+        double event_start=perf_now();
+        glfwPollEvents();
+        perf_add(PERF_EVENTS,event_start);
+        server_service(env);
+        remaining=next_frame-now_ms();
+        continue;
+      }
+    }
+#endif
     double nap=fmin(remaining-PACE_SPIN_MS*.8,3), before=now_ms();
-    game_data* game=&env->usr->gdata;
     bool waiting=game->curr_screen==PLAYING && game->conn==CONNECTED &&
                  !game->closed && game_wait_network(&network_wait,game->connection,nap);
     if(!waiting) pace_nap(nap);
     perf_add_duration(PERF_OVERSLEEP,fmax(0,now_ms()-before-nap));   // the system woke us later than asked
-    // Window events are handled once per frame by the main loop right after this wait (input is
-    // read at the start of each frame anyway); polling them on every nap here cost about 0.6 ms
-    // of CPU per frame. The game socket is still serviced on every nap.
     server_service(env);
     remaining=next_frame-now_ms();
   }

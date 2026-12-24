@@ -102,6 +102,7 @@ typedef ImVector<ImGui_ImplVulkanH_FrameSemaphores> ImVector_ImGui_ImplVulkanH_F
 CIMGUI_API bool igImplVulkan_Init(ImGui_ImplVulkan_InitInfo* info);
 CIMGUI_API void igImplVulkan_Shutdown(void);
 CIMGUI_API void igImplVulkan_NewFrame(void);
+CIMGUI_API void igImplVulkan_PrepareTextures(ImDrawData* draw_data,VkCommandBuffer command_buffer,uint32_t slot);
 CIMGUI_API void igImplVulkan_RenderDrawData(ImDrawData* draw_data,VkCommandBuffer command_buffer,VkPipeline pipeline);
 CIMGUI_API void igImplVulkan_UpdateTexture(ImTextureData* tex);
 CIMGUI_API VkDescriptorSet igImplVulkan_AddTexture(VkSampler sampler,VkImageView image_view,VkImageLayout image_layout);

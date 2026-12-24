@@ -124,7 +124,7 @@ void input(tenv* env) {
     int snakes_len = tdarray_length(gdata->data.snakes);
     snake* me = gdata->data.snakes + (snakes_len - 1);
 
-    if (!usrs->hotkeys[HOTKEY_BOT].active) {
+    if (!gdata->data.replay_pick && !usrs->hotkeys[HOTKEY_BOT].active) {
       if (twindow_key_down(env->wnd, GLFW_KEY_LEFT))
         gdata->data.kd_l_frb += gdata->data.vfrb;
       if (twindow_key_down(env->wnd, GLFW_KEY_RIGHT))
@@ -165,10 +165,11 @@ void input(tenv* env) {
 
   }
 
-  if(env->ms->dwheel!=0 || (!target_marker_captured() &&
+  float wheel = gdata->data.replay_pick && replay_bar_captured() ? 0 : env->ms->dwheel;
+  if(wheel!=0 || (!target_marker_captured() &&
       (tkeyboard_key_pressed(env->kb,GLFW_KEY_M) || tkeyboard_key_pressed(env->kb,GLFW_KEY_N))))
     threat_zoom_manual(env);
-  gdata->data.ms_zoom *= expf(env->ms->dwheel * usrs->zoom_step);
+  gdata->data.ms_zoom *= expf(wheel * usrs->zoom_step);
 
   if (!target_marker_captured() && tkeyboard_key_pressed(env->kb, GLFW_KEY_M))
     gdata->data.ms_zoom *= expf(1 * usrs->zoom_step);
@@ -192,6 +193,14 @@ void input(tenv* env) {
 
   gameplay_mode* mode = usrs->modes + usrs->hotkeys[HOTKEY_ASSIST].active;
   if (mode->show_crosshair) igSetMouseCursor(ImGuiMouseCursor_None);
+}
+
+bool input_boost_held(twindow* window) {
+  return twindow_button_down(window, GLFW_MOUSE_BUTTON_LEFT) ||
+         (!native_prefs.disable_space_boost && twindow_key_down(window, GLFW_KEY_SPACE)) ||
+         twindow_key_down(window, GLFW_KEY_UP) ||
+         twindow_key_down(window, GLFW_KEY_LEFT_SHIFT) ||
+         twindow_key_down(window, GLFW_KEY_RIGHT_SHIFT);
 }
 
 // Runs on the main thread during frame pacing and GPU waits as well as frames.
@@ -286,11 +295,7 @@ void input_network(tenv* env) {
   static double hug_prev_t, hug_period_ms=STEER_INTERVAL_MS;
   bool hug_steer=false; double hug_want=0;
   // The player's boost (mouse button or keys; not with the pointer over a panel).
-  bool boost_keys=(!ui_capture && (twindow_button_down(env->wnd, GLFW_MOUSE_BUTTON_LEFT) ||
-                                  twindow_key_down(env->wnd, GLFW_KEY_SPACE) ||
-                                  twindow_key_down(env->wnd, GLFW_KEY_UP) ||
-                                  twindow_key_down(env->wnd, GLFW_KEY_LEFT_SHIFT) ||
-                                  twindow_key_down(env->wnd, GLFW_KEY_RIGHT_SHIFT)));
+  bool boost_keys=!ui_capture && input_boost_held(env->wnd);
   static bool hug_slow;
   if(body_hug_active && !bot_active) {
     hug_output o; hug_state ost; int id;
@@ -425,10 +430,6 @@ void input_network(tenv* env) {
     float ang;
     if (want_e && input_due(now,gdata->data.last_e_mtm,STEER_INTERVAL_MS)) {
       hug_fresh = false;
-      want_e = false;
-      gdata->data.last_e_mtm = now;
-      gdata->data.lsxm = xm;
-      gdata->data.lsym = ym;
       float d2 = xm * xm + ym * ym;
       if (d2 > 256) {
         ang = atan2f(ym, xm);
@@ -443,12 +444,16 @@ void input_network(tenv* env) {
       ang = fmodf(ang, PI2);
       if (ang < 0) ang += PI2;
       int sang = (int)floorf((250 + 1) * ang / PI2 + .5f) % 251;   // the nearest of the 251 directions
-      sent_record(now, sang * PI2 / 251);
-      if (echo_t < 0 && fabs(hug_wrap(sang * PI2 / 251 - me->wang)) > .05) { echo_t = now; echo_a = sang * PI2 / 251; }
       if (sang != gdata->data.lsang) {
+        if (!mg_ws_send(connection, (uint8_t[]){sang & 255}, 1, WEBSOCKET_OP_BINARY)) return;
+        // Only a queued direction consumes the steering interval.
+        gdata->data.last_e_mtm = now;
         gdata->data.lsang = sang;
-        mg_ws_send(connection, (uint8_t[]){sang & 255}, 1, WEBSOCKET_OP_BINARY);
+        sent_record(now, sang * PI2 / 251);
+        if (echo_t < 0 && fabs(hug_wrap(sang * PI2 / 251 - me->wang)) > .05) { echo_t = now; echo_a = sang * PI2 / 251; }
       }
+      gdata->data.lsxm = xm;
+      gdata->data.lsym = ym;
     }
     game_record_eye(me);
 }

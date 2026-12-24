@@ -36,6 +36,7 @@ typedef struct game_data {
   ping_tracker ping_tracker;
   bool prompt_ack;
   double network_polled_at,network_poll_gap;
+  float motion_recovery_until_ms;
   unsigned network_session;
   conn_status conn;
   
@@ -92,7 +93,7 @@ typedef struct game_data {
     float gsc;
     float lag_mult;
     float etm;
-    float ltm;
+    double ltm;  // previous animation timestamp, in ms
     float ctm;
     float vfr;
     float avfr;
@@ -182,6 +183,7 @@ typedef struct game_data {
     bool follow_view;
     bool replay_pick;          // private replay server previewing a recording: a left click picks a snake to steer
     uint8_t replay_mode;       // 1 recording preview, 2 play from preview, 3 direct recording play
+    char replay_started[15];   // Manager's local start time, MM-DD HH:MM:SS, or empty
     int lost_own_id;           // previewing: our snake's id after the recording's death removed it (-1: none); it comes back with it
     bool mmgad;
     bool gotlb;

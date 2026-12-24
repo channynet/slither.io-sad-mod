@@ -293,6 +293,8 @@ struct ImGui_ImplVulkan_Data
     VkSampler                   TexSamplerLinear;
     VkCommandPool               TexCommandPool;
     VkCommandBuffer             TexCommandBuffer;
+    struct Upload { VkBuffer Buffer; VkDeviceMemory Memory; uint32_t Slot; };
+    ImVector<Upload>            PendingUploads;
 
     // Render buffers for main window
     ImGui_ImplVulkan_WindowRenderBuffers MainWindowRenderBuffers;
@@ -712,7 +714,7 @@ static void ImGui_ImplVulkan_DestroyTexture(ImTextureData* tex)
     tex->SetStatus(ImTextureStatus_Destroyed);
 }
 
-void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
+static void UpdateTextureForFrame(ImTextureData* tex, VkCommandBuffer frame_cmd, uint32_t slot)
 {
     if (tex->Status == ImTextureStatus_OK)
         return;
@@ -835,7 +837,8 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             vkUnmapMemory(v->Device, upload_buffer_memory);
         }
 
-        // Start command buffer
+        VkCommandBuffer cmd = frame_cmd ? frame_cmd : bd->TexCommandBuffer;
+        if (!frame_cmd)
         {
             err = vkResetCommandPool(v->Device, bd->TexCommandPool, 0);
             check_vk_result(err);
@@ -869,7 +872,7 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             copy_barrier[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             copy_barrier[0].subresourceRange.levelCount = 1;
             copy_barrier[0].subresourceRange.layerCount = 1;
-            vkCmdPipelineBarrier(bd->TexCommandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, upload_barrier, 1, copy_barrier);
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, upload_barrier, 1, copy_barrier);
 
             VkBufferImageCopy region = {};
             region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -879,7 +882,7 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             region.imageExtent.depth = 1;
             region.imageOffset.x = upload_x;
             region.imageOffset.y = upload_y;
-            vkCmdCopyBufferToImage(bd->TexCommandBuffer, upload_buffer, backend_tex->Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdCopyBufferToImage(cmd, upload_buffer, backend_tex->Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
             VkImageMemoryBarrier use_barrier[1] = {};
             use_barrier[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -893,7 +896,14 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
             use_barrier[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             use_barrier[0].subresourceRange.levelCount = 1;
             use_barrier[0].subresourceRange.layerCount = 1;
-            vkCmdPipelineBarrier(bd->TexCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, use_barrier);
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, use_barrier);
+        }
+
+        if (frame_cmd)
+        {
+            bd->PendingUploads.push_back({upload_buffer, upload_buffer_memory, slot});
+            tex->SetStatus(ImTextureStatus_OK);
+            return;
         }
 
         // End command buffer
@@ -918,6 +928,36 @@ void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
 
     if (tex->Status == ImTextureStatus_WantDestroy && tex->UnusedFrames >= (int)bd->VulkanInitInfo.ImageCount)
         ImGui_ImplVulkan_DestroyTexture(tex);
+}
+
+void ImGui_ImplVulkan_UpdateTexture(ImTextureData* tex)
+{
+    UpdateTextureForFrame(tex, VK_NULL_HANDLE, 0);
+}
+
+static void RetireTextureUploads(uint32_t slot)
+{
+    ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
+    const auto& v = bd->VulkanInitInfo;
+    for (int i = bd->PendingUploads.Size - 1; i >= 0; --i)
+    {
+        const auto& upload = bd->PendingUploads[i];
+        if (slot != UINT32_MAX && upload.Slot != slot)
+            continue;
+        vkDestroyBuffer(v.Device, upload.Buffer, v.Allocator);
+        vkFreeMemory(v.Device, upload.Memory, v.Allocator);
+        bd->PendingUploads.erase_unsorted(bd->PendingUploads.Data + i);
+    }
+}
+
+// tcontext_begin waits for this slot's fence before the command buffer is reused.
+extern "C" void igImplVulkan_PrepareTextures(ImDrawData* draw_data, VkCommandBuffer cmd, uint32_t slot)
+{
+    RetireTextureUploads(slot);
+    if (draw_data->Textures)
+        for (ImTextureData* tex : *draw_data->Textures)
+            if (tex->Status == ImTextureStatus_WantCreate || tex->Status == ImTextureStatus_WantUpdates)
+                UpdateTextureForFrame(tex, cmd, slot);
 }
 
 static void ImGui_ImplVulkan_CreateShaderModules(VkDevice device, const VkAllocationCallbacks* allocator)
@@ -1198,6 +1238,7 @@ void ImGui_ImplVulkan_CreateMainPipeline(const ImGui_ImplVulkan_PipelineInfo* pi
 
 void    ImGui_ImplVulkan_DestroyDeviceObjects()
 {
+    RetireTextureUploads(UINT32_MAX);
     ImGui_ImplVulkan_Data* bd = ImGui_ImplVulkan_GetBackendData();
     ImGui_ImplVulkan_InitInfo* v = &bd->VulkanInitInfo;
     ImGui_ImplVulkanH_DestroyAllViewportsRenderBuffers(v->Device, v->Allocator);

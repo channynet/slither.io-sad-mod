@@ -2,6 +2,7 @@
 
 #include "../user.h"
 #include "../network/server.h"
+#include "../network/input_timing.h"
 #include "native_preferences.h"
 #include "replay_appearance.h"
 #include "death_review.h"
@@ -596,8 +597,10 @@ void game_data_reset(tenv* env) {
   gdata->data.lag_mult = 1;
   gdata->data.ltm = 0;
   gdata->data.last_ping_mtm = 0;
-  gdata->data.last_accel_mtm = 0;
-  gdata->data.last_e_mtm = 0;
+  // A new connection has no previous boost or direction to rate-limit.
+  gdata->data.last_accel_mtm = -BOOST_INTERVAL_MS;
+  gdata->data.last_e_mtm = -STEER_INTERVAL_MS;
+  gdata->data.lsang = -1;
   gdata->data.play_etm = 0;
   gdata->data.fps_etm = 0;
   gdata->data.fps_ltm = 0;
@@ -606,6 +609,7 @@ void game_data_reset(tenv* env) {
   gdata->data.replay_pick = false;
   gdata->data.lost_own_id = -1;
   gdata->data.replay_mode = 0;
+  gdata->data.replay_started[0] = 0;
   gdata->data.mmgad = false;
   gdata->data.gotlb = false;
   gdata->data.lsxm = 0;

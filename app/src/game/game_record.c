@@ -71,6 +71,21 @@ void game_record_begin(game_data* g, const char* address) {
   f32(g->data.nsp1); f32(g->data.nsp2); f32(g->data.nsp3);
   f32(g->data.mamu); f32(g->data.mamu2); f32(g->data.spangdv);
   game_record_kill(0);                               // the kill notices are in this recording
+  if (g->data.sector_size > 0 && g->data.sector_size <= 65535) {
+    head(REC_FOOD_MAP); u16((int)g->data.sector_size);
+    // A sector can arrive before our snake, which is when the recording opens.
+    for (int i=0; g->data.foods && i<tdarray_length(g->data.foods); i++) {
+      const food* fo=g->data.foods+i;
+      if (!fo->eaten)
+        game_record_food((uint8_t[]){'f', fo->sx, fo->sy, (fo->id>>8)&255, fo->id&255,
+                                     fo->cv, (int)lroundf(fo->sz*5)}, 7);
+    }
+  }
+}
+
+void game_record_food(const uint8_t* packet, int length) {
+  if (!out || length < 3 || length > 65535) return;
+  head(REC_FOOD); u16(length); put(packet, length);
 }
 
 void game_record_kill(int n) {

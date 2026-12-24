@@ -55,6 +55,7 @@ for name, sources, extra in [
     ('image_library', ['app/src/ui/image_library.c','app/src/external/mongoose.c'], ['-lws2_32']),
     ('head_point_geometry', [], []),
     ('input_timing', [], []),
+    ('position_correction', ['app/src/game/oef.c','thermite/src/util/tdarray.c'], [*flags,'-DCIMGUI_NO_EXPORT']),
     ('server_status', ['app/src/network/server_status.c','app/src/network/server_history.c','app/src/network/server_address.c','app/src/external/mongoose.c'], ['-lws2_32']),
     ('server_population', ['app/src/network/server_status.c','app/src/network/server_history.c','app/src/network/server_address.c','app/src/external/mongoose.c'], ['-lws2_32']),
     ('server_catalog', ['app/src/external/mongoose.c','app/src/network/server_history.c'], ['-lws2_32']),

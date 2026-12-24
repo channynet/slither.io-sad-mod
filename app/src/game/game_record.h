@@ -4,7 +4,7 @@
 // program), so it can be replayed later on the private server (slither-server/runtime/game_record.py).
 // What is kept is what this client decoded from the server, snake by snake, with the time it
 // arrived: snakes appearing (with their body, name and skin), new head points, the tail
-// shrinking, length fraction, direction and speed, and snakes leaving or dying. Food is left out.
+// shrinking, length fraction, direction and speed, snakes leaving or dying, and visible map food.
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -25,8 +25,10 @@ enum {
   REC_END = 9,    // nothing more
   REC_KILL = 10,  // u8 n: the server counted n more kills for our snake (its 'k' notice; n 0 right
                   // after SETUP: this client writes them). Who died is judged by the reader.
-  REC_APPEARANCE = 12, // u16 length + AP1 visual snapshot
   REC_BOARD = 11, // u16 mscps, u16 packet length, original 'l' leaderboard packet
+  REC_APPEARANCE = 12, // u16 length + AP1 visual snapshot
+  REC_FOOD_MAP = 13, // u16 sector width, present even when no map food was visible
+  REC_FOOD = 14, // u16 length + F sector batch, full f spawn, c/< removal or w sector unload
 };
 
 void game_record_begin(struct game_data* g, const char* address);   // our own snake has just appeared
@@ -39,6 +41,7 @@ void game_record_eye(const struct snake* o);                         // our own 
 void game_record_gone(struct game_data* g, const struct snake* o, bool killed);
 void game_record_kill(int n);                                         // the server counted n more kills of ours
 void game_record_board(const struct game_data* g, const uint8_t* packet, int length);
+void game_record_food(const uint8_t* packet, int length);
 // The link closed. Our death (REC_GONE of our snake) does not end it: the snakes the server
 // still sends after it are recorded too, for as long as it sends them.
 void game_record_end(void);

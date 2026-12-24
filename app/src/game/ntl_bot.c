@@ -1,4 +1,5 @@
 #include "ntl_bot.h"
+#include "input.h"
 #include "ntl_bot_core.h"
 #include "native_preferences.h"
 #include "perf_trace.h"
@@ -50,8 +51,7 @@ void ntl_bot_go(tenv* env) {
   int length=(int)((g->data.fpsls[sct]+me->fam/g->data.fmlts[sct]-1)*15-5);
   // The player can still hold boost while the bot steers, as in NTL.
   bool typing=igGetIO_Nil()->WantTextInput;
-  bool boost=!typing && (twindow_button_down(env->wnd,GLFW_MOUSE_BUTTON_LEFT) || twindow_key_down(env->wnd,GLFW_KEY_SPACE) ||
-      twindow_key_down(env->wnd,GLFW_KEY_UP) || twindow_key_down(env->wnd,GLFW_KEY_LEFT_SHIFT) || twindow_key_down(env->wnd,GLFW_KEY_RIGHT_SHIFT));
+  bool boost=!typing && input_boost_held(env->wnd);
   // A wall radius is "announced" when it differs from the usual 98% of the map.
   double wall=g->data.real_flux_grd;
   bool flux=wall>0 && fabs(wall-g->data.grd*.98)>1;

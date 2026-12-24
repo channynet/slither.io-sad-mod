@@ -3,7 +3,9 @@
 #include "video_export.h"
 int wall_status_trend = 2;
 #include "redraw.h"
+#include "oef.h"
 #include "duel_board.h"
+#include "replay_appearance.h"
 #include "native_preferences.h"
 #include "no_mod_visuals.h"
 #include "gpu_saving.h"
@@ -50,9 +52,6 @@ void redraw(tenv* env) {
   game_data* gdata = &usr->gdata;
   user_settings* usrs = &usr->usrs;
 
-  float lvx = gdata->data.view_xx;
-  float lvy = gdata->data.view_xx;
-
   float mww2 = ctx->size[0] / 2.0f;
   skin_effect_time = (float)game_time();
   float mhh2 = ctx->size[1] / 2.0f;
@@ -75,12 +74,7 @@ void redraw(tenv* env) {
       if (gdata->data.fvpos >= GD_VFC) gdata->data.fvpos = 0;
     }
 
-    if (gdata->data.follow_view) {
-      int snakes_len = tdarray_length(gdata->data.snakes);
-      snake* me = gdata->data.snakes + (snakes_len - 1);
-      gdata->data.view_xx = me->xx + me->fx + gdata->data.fvx;
-      gdata->data.view_yy = me->yy + me->fy + gdata->data.fvy;
-    }
+    follow_camera(env, true);
 
     gdata->data.bpx1 = gdata->data.view_xx - (mww2 / gdata->data.gsc + 84);
     gdata->data.bpy1 = gdata->data.view_yy - (mhh2 / gdata->data.gsc + 84);
@@ -363,7 +357,7 @@ void redraw(tenv* env) {
 
           // Our kills and deaths against this opponent, under the name.
           int duel_kills,duel_deaths;
-          if(duel_board_record(o->nk,&duel_kills,&duel_deaths)) {
+          if(!appearance_hide_duel() && duel_board_record(o->nk,&duel_kills,&duel_deaths)) {
             char kills_text[16],deaths_text[16];
             snprintf(kills_text,sizeof(kills_text),"%d",duel_kills);
             snprintf(deaths_text,sizeof(deaths_text),"%d",duel_deaths);

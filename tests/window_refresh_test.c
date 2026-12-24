@@ -39,6 +39,7 @@ void glfwGetFramebufferSize(GLFWwindow* handle, int* w, int* h) {
 }
 void tcontext_resize(tcontext* ctx, const ivec2 size, bool vsync) {
   assert(size[0] > 0 && size[1] > 0);
+  ctx->size[0] = size[0]; ctx->size[1] = size[1];
   gpu_resizes++; ctx->swapchain_ok = true;
 }
 static void resize(tenv* e) { app_resizes++; }
@@ -70,7 +71,22 @@ int main(void) {
   assert(gpu_resizes == 2 && window._refresh);
   window_resize_callback(NULL, 1280, 720);
   twindow_poll_input(&window);
+#ifdef _WIN32
+  assert(gpu_resizes == 2 && app_resizes == 2 && !window._refresh);
+  window_resize_callback(NULL, 1600, 900);
+  window_resize_callback(NULL, 1280, 720);
+  twindow_poll_input(&window);
+  assert(gpu_resizes == 2 && app_resizes == 2 && !window._refresh);
+  twindow_request_refresh(&window); // VSync changed at the same size.
+  twindow_poll_input(&window);
+  assert(gpu_resizes == 3 && app_resizes == 3 && context.swapchain_ok);
+  framebuffer_width = 1600; framebuffer_height = 900;
+  window_resize_callback(NULL, framebuffer_width, framebuffer_height);
+  twindow_poll_input(&window);
+  assert(gpu_resizes == 4 && app_resizes == 4 && polls == 7 && waits == 1);
+#else
   assert(gpu_resizes == 3 && app_resizes == 3 && polls == 4 && waits == 1);
+#endif
   puts("window refresh tests passed");
   return 0;
 }

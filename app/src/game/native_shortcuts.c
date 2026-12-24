@@ -9,6 +9,7 @@
 #include "input.h"
 #include "video_export.h"
 #include "game_record.h"
+#include "record_favorite.h"
 #include "../ui/screenshot.h"
 #include "../ui/toast.h"
 #include <stdio.h>
@@ -26,6 +27,16 @@ void native_shortcuts(tenv* env) {
     body_hug_log(6,"E held but %s",!in_game ? "not in a game" : "text input is active (chat or a text box has the keyboard): E types there");
   if(body_hug_active) body_hug_log(7,"E held");
   if(typing) { taps.armed=false; s->hotkeys[HOTKEY_ASSIST].active=assist_lock; return; }
+  // Use the modifiers at key-down even if they were released before this frame.
+  const int chord_mask=GLFW_MOD_CONTROL|GLFW_MOD_SHIFT|GLFW_MOD_ALT|GLFW_MOD_SUPER;
+  if(tkeyboard_key_pressed(env->kb,GLFW_KEY_S) &&
+     (env->kb->press_modifiers[GLFW_KEY_S]&chord_mask)==(GLFW_MOD_CONTROL|GLFW_MOD_SHIFT)) {
+    taps.armed=false;
+    if(!video_mode()) screenshot_request(env);
+    return;  // never count this S toward the double-S team signal
+  }
+  bool shot=tkeyboard_key_pressed(env->kb,GLFW_KEY_Z) &&
+    !(env->kb->press_modifiers[GLFW_KEY_Z]&(GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER)) && !video_mode();
   bool modifiers=twindow_key_down(env->wnd,GLFW_KEY_LEFT_CONTROL)||twindow_key_down(env->wnd,GLFW_KEY_RIGHT_CONTROL)||
     twindow_key_down(env->wnd,GLFW_KEY_LEFT_ALT)||twindow_key_down(env->wnd,GLFW_KEY_RIGHT_ALT)||
     twindow_key_down(env->wnd,GLFW_KEY_LEFT_SUPER)||twindow_key_down(env->wnd,GLFW_KEY_RIGHT_SUPER)||
@@ -35,10 +46,20 @@ void native_shortcuts(tenv* env) {
      (!in_game || (env->usr->gdata.data.replay_mode==0 && game_record_active())) &&
      tkeyboard_key_pressed(env->kb,GLFW_KEY_F4)) {
     int result=game_record_star_latest_kill();
-    toast_show(result>0 ? "Latest kill starred" : result==0 ? "No recorded kill in this game" : "Could not save kill star",
-               1,result<0 ? .4f : 1, result<0 ? .4f : 1,2);
+    bool has_record=*record_favorite_last()!=0;
+    bool game_star=has_record && (record_favorite_starred() || record_favorite_toggle());
+    const char* notice=!has_record ? "No recorded game" :
+      !game_star ? (result>0 ? "Kill starred; could not save game star" : "Could not save game star") :
+      result<0 ? "Game starred; could not save kill star" :
+      result>0 ? "Game and latest kill starred" : "Game starred (no kill yet)";
+    bool failed=(has_record && !game_star) || result<0;
+    toast_show(notice,1,failed ? .4f : 1,failed ? .4f : 1,2);
   }
-  if(death_review.frozen) { taps.armed=false; return; }
+  if(death_review.frozen) {
+    if(shot) screenshot_request(env);
+    taps.armed=false;
+    return;
+  }
   bool ctrl=twindow_key_down(env->wnd,GLFW_KEY_LEFT_CONTROL)||twindow_key_down(env->wnd,GLFW_KEY_RIGHT_CONTROL);
 #ifdef __APPLE__
   // macOS takes control+F2..F8 for itself by default (keyboard focus shortcuts): option works too.
@@ -74,7 +95,7 @@ void native_shortcuts(tenv* env) {
     if(tkeyboard_key_pressed(env->kb,GLFW_KEY_F12)) native_prefs.head_point=!native_prefs.head_point;
     return;
   }
-  if(tkeyboard_key_pressed(env->kb,GLFW_KEY_Z)) screenshot_request(env);          // NTL: Z
+  if(shot) screenshot_request(env);
   // NTL: F1 / F2 coil left / right (turning on and on), the same key again stops it.
   if(in_game && (tkeyboard_key_pressed(env->kb,GLFW_KEY_F1) || tkeyboard_key_pressed(env->kb,GLFW_KEY_F2))) {
     if(tkeyboard_key_pressed(env->kb,GLFW_KEY_F1)) native_coil=native_coil>=0 ? -1 : 0;

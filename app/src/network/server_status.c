@@ -14,6 +14,7 @@
 #define POPULATION_TIMEOUT 8000
 #define PROBE_TIMEOUT 5000
 #define PROBE_TTL 20000
+#define PING_DEFERRED (-2)
 static struct entry {
   char address[MAX_IPV4_LEN+1];
   server_status value;
@@ -22,7 +23,7 @@ static struct entry {
 static int count;
 static CRITICAL_SECTION lock;
 static HANDLE wake,thread;
-static volatile LONG stopping,menu,dirty;
+static volatile LONG stopping,menu,dirty,interrupt_ping;
 static bool initialized;
 static const char* cache_path="server-status.txt";
 static bool clean_address(const char* address,char* clean) {
@@ -88,9 +89,14 @@ static int measure(const char* address) {
     ? mg_ws_connect(&mgr,url,probe_callback,&p,"Origin: https://slither.com\r\n") : NULL;
   if(*host && !server_address_host(c,host) && c) c->is_closing=true;
   ULONGLONG start=GetTickCount64();
+  bool deferred=false;
   while(c && !p.done && GetTickCount64()-start<PROBE_TIMEOUT &&
-        !InterlockedCompareExchange(&stopping,0,0) && InterlockedCompareExchange(&menu,0,0)) mg_mgr_poll(&mgr,10);
+        !InterlockedCompareExchange(&stopping,0,0) && InterlockedCompareExchange(&menu,0,0)) {
+    if(InterlockedCompareExchange(&interrupt_ping,0,0)) { deferred=true; break; }
+    mg_mgr_poll(&mgr,10);
+  }
   mg_mgr_free(&mgr);
+  if(deferred) return PING_DEFERRED;
   if(p.samples!=3) return -1;
   for(int i=0;i<2;i++) for(int j=i+1;j<3;j++) if(p.values[j]<p.values[i]) { float t=p.values[i];p.values[i]=p.values[j];p.values[j]=t; }
   return (int)lroundf(p.values[1]);
@@ -157,7 +163,7 @@ static int measure_population(const char* address) {
   ULONGLONG start=GetTickCount64(),ping=start;
   while(c && !p.done && GetTickCount64()-start<POPULATION_TIMEOUT && population_visible(address)) {
     mg_mgr_poll(&mgr,10);
-    if(p.joined && GetTickCount64()-ping>=1000) {
+    if(!p.done && p.joined && GetTickCount64()-ping>=1000) {
       mg_ws_send(c,(uint8_t[]){251},1,WEBSOCKET_OP_BINARY); ping=GetTickCount64();
     }
   }
@@ -169,17 +175,24 @@ static DWORD WINAPI worker(void* unused) {
     char address[MAX_IPV4_LEN+1]={0}; bool population=false;
     int chosen=-1; ULONGLONG oldest=~(ULONGLONG)0;
     EnterCriticalSection(&lock);
+    InterlockedExchange(&interrupt_ping,0);
+    ULONGLONG now=GetTickCount64();
     for(int i=0;i<count;i++) {
       struct entry* e=&entries[i];
       if(!InterlockedCompareExchange(&menu,0,0)) {
         e->value.pending=e->value.population_pending=false; continue;
       }
-      if(e->value.population_pending && GetTickCount64()-e->visible>=VISIBLE_TTL)
+      if(e->value.population_pending && now-e->visible>=VISIBLE_TTL)
         e->value.population_pending=false;
-      if(e->value.pending && e->attempted<oldest) {
+      if(e->value.pending && now-e->used>=VISIBLE_TTL) {
+        e->value.pending=false;
+        e->attempted=0;
+      }
+      // Only one connection at a time. Visible counts precede latency probes.
+      if(!population && e->value.pending && e->attempted<oldest) {
         chosen=i; oldest=e->attempted; population=false;
       }
-      if(e->value.population_pending && e->population_queued<oldest) {
+      if(e->value.population_pending && (!population || e->population_queued<oldest)) {
         chosen=i; oldest=e->population_queued; population=true;
       }
     }
@@ -191,7 +204,7 @@ static DWORD WINAPI worker(void* unused) {
     if(*address) {
       int ms=population?measure_population(address):measure(address);
       EnterCriticalSection(&lock); int i=find(address,false);
-      if(i>=0) {
+      if(i>=0 && ms!=PING_DEFERRED) {
         server_status* v=&entries[i].value;
         if(population) v->population_pending=false; else v->pending=false;
         if(InterlockedCompareExchange(&menu,0,0)) {
@@ -213,7 +226,7 @@ static DWORD WINAPI worker(void* unused) {
 }
 void server_status_init(void) {
   if(initialized) return;
-  memset(entries,0,sizeof(entries)); count=0; stopping=menu=dirty=0;
+  memset(entries,0,sizeof(entries)); count=0; stopping=menu=dirty=interrupt_ping=0;
   InitializeCriticalSection(&lock); initialized=true; load();
   wake=CreateEventW(NULL,FALSE,FALSE,NULL);
   if(wake) thread=CreateThread(NULL,0,worker,NULL,0,NULL);
@@ -249,7 +262,8 @@ void server_status_request_population(const char* address) {
   EnterCriticalSection(&lock); int i=find(clean,true); ULONGLONG now=GetTickCount64();
   struct entry* e=&entries[i]; e->used=e->visible=now;
   if(!e->value.population_pending && (!e->population_attempted || now-e->population_attempted>=POPULATION_TTL)) {
-    e->value.population_pending=true; e->population_queued=now; SetEvent(wake);
+    e->value.population_pending=true; e->population_queued=now;
+    InterlockedExchange(&interrupt_ping,1); SetEvent(wake);
   }
   LeaveCriticalSection(&lock);
 }
@@ -258,6 +272,7 @@ void server_status_population(const char* address,int players) {
   char clean[MAX_IPV4_LEN+1]; if(!clean_address(address,clean)) return;
   EnterCriticalSection(&lock); int i=find(clean,true);
   entries[i].value.players=players; entries[i].value.players_at=(int64_t)time(NULL);
+  entries[i].value.population_failed=false;
   entries[i].used=GetTickCount64(); LeaveCriticalSection(&lock); InterlockedExchange(&dirty,1);
 }
 void server_status_game_ping(const char* address,float ms) {

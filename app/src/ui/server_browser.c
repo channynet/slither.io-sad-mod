@@ -32,9 +32,9 @@ static void age_text(int64_t stamp,char* out,size_t cap) {
   if(stamp<=0) { snprintf(out,cap,"Update time unknown"); return; }
   int64_t age=(int64_t)time(NULL)-stamp;
   if(age<0) { snprintf(out,cap,"Update time needs verification"); return; }
-  if(age<60) snprintf(out,cap,"%lld seconds ago",(long long)age);
-  else if(age<3600) snprintf(out,cap,"%lld minutes ago%s",(long long)(age/60),age>300?" · Stale information":"");
-  else snprintf(out,cap,"%lld hours ago · Stale information",(long long)(age/3600));
+  if(age<60) snprintf(out,cap,"%llds ago",(long long)age);
+  else if(age<3600) snprintf(out,cap,"%lldm ago",(long long)(age/60));
+  else snprintf(out,cap,"%lldh ago",(long long)(age/3600));
 }
 void ui_server_browser(tenv* env,float width) {
   static server_catalog catalog;
@@ -79,7 +79,7 @@ void ui_server_browser(tenv* env,float width) {
     if(!server_catalog_matches(row,filters[region])) continue;
     server_status_get(row->address,&statuses[i]);
     game_counts[i]=statuses[i].players>=0 &&
-      (row->players<0 || statuses[i].players_at>row->updated_at);
+      (row->players<0 || statuses[i].players_at>=row->updated_at);
     populations[i]=game_counts[i]?statuses[i].players:row->players;
     population_times[i]=game_counts[i]?statuses[i].players_at:row->updated_at;
     if(*search && !strstr(row->address,search) && !strstr(row->country,search) &&
@@ -125,14 +125,16 @@ void ui_server_browser(tenv* env,float width) {
       char label[180]; snprintf(label,sizeof(label),"%s · %s###pick",country_name(row->country),region_name(row->region));
       if(igSelectable_Bool(label,!strcmp(selected,row->address),ImGuiSelectableFlags_SpanAllColumns,(ImVec2){0})) strcpy(selected,row->address);
       if(igIsItemVisible()) {
-        server_status_request(row->address);
         server_status_request_population(row->address);
+        server_status_request(row->address);
       }
       if(igIsItemHovered(0)) ui_set_tooltip("%s\n%s",row->location[0]?row->location:"Unknown city",row->address);
       char address_label[300]; server_label(row->address,address_label,sizeof(address_label));
       igTableSetColumnIndex(1); igTextUnformatted(address_label,NULL);
       igTableSetColumnIndex(2);
-      if(populations[i]>=0) igText("%d",populations[i]);
+      if(populations[i]>=0 && (status->population_failed || status->population_pending))
+        igTextDisabled("%d",populations[i]);
+      else if(populations[i]>=0) igText("%d",populations[i]);
       else if(status->population_pending) igTextDisabled("Checking");
       else if(status->population_failed) igTextDisabled("No response");
       else igTextDisabled("Unknown");
@@ -147,8 +149,12 @@ void ui_server_browser(tenv* env,float width) {
       else igText("%d ms",status->ping_ms);
       if(igIsItemHovered(0)) ui_set_tooltip("Response time to /ptc measured by this PC. Actual gameplay ping may differ.");
       igTableSetColumnIndex(4); char age[80]; age_text(population_times[i],age,sizeof(age));
-      if(populations[i]>=0) igText("%s · %s",game_counts[i]?"Game data":"List data",age);
-      else igTextDisabled(status->population_failed?"Player count query failed":"Player count pending");
+      const char* state=status->population_pending?"Checking":status->population_failed?"No reply":
+                        populations[i]<0?"Pending":game_counts[i]?"Game":"List";
+      if(populations[i]>=0) igText("%s · %s",state,age);
+      else igTextDisabled("%s",state);
+      if(igIsItemHovered(0) && populations[i]>=0)
+        ui_set_tooltip("%s\nLast successful count: %d (%s)",state,populations[i],age);
       igPopID();
     }
     igEndTable();

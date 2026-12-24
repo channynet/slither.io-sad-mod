@@ -27,6 +27,12 @@ with tempfile.TemporaryDirectory() as folder:
     sys.path.insert(0, str(ROOT.parent / 'slither-server/runtime'))
     from game_record import Recording
     rec = Recording(next(Path(folder, 'recordings').glob('*.slrec')))
+    assert rec.food_sector == 480
+    assert [tuple(p) for t,p in rec.food_events] == [
+        (102,15,12,20,35,6,16), (70,16,12,3,23,44,21,7,64,80,25),
+        (102,16,12,42,69,4,18), (102,16,12,55,60,4,17),
+        (60,16,12,42,69,0,50), (60,16,12,55,60,0,50), (99,16,12,23,44), (119,16,12)]
+    print('PASS: initial food, sector, spawn, abbreviated packets, eating, removal, unload, visible on seek')
     assert rec.complete and len(rec.boards) == 1 and rec.board_mscps == 300
     assert rec.boards[0][1][:6] == b'l\1\0\1\1\xf4'
     assert b'recorded' in rec.boards[0][1] and b'other' in rec.boards[0][1]

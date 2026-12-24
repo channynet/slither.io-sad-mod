@@ -38,10 +38,13 @@ void ui_viewport(tenv* env) {
 
 void ui_viewport_resize(tenv* env) {
   if(death_review.frozen) return;
-  death_review.last_frame=-1;
   tuser_data* usr = env->usr;
   tcontext* ctx = env->ctx;
-  renderer_resize(usr->r, ctx, (ivec2){GLM_MAX(1,(int)(ctx->size[0]*usr->render_scale)),GLM_MAX(1,(int)(ctx->size[1]*usr->render_scale))});
+  ivec2 size = {GLM_MAX(1,(int)(ctx->size[0]*usr->render_scale)),GLM_MAX(1,(int)(ctx->size[1]*usr->render_scale))};
+  // The game's offscreen images outlive a same-size swapchain replacement.
+  if (usr->r->size[0] == size[0] && usr->r->size[1] == size[1]) return;
+  death_review.last_frame=-1;
+  renderer_resize(usr->r, ctx, size);
   for (int i = 0; i < ctx->fif; i++)
     igImplVulkan_RemoveTexture(usr->viewport_widget.scene[i]);
   for (int i = 0; i < ctx->fif; i++)

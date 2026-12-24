@@ -11,6 +11,7 @@ typedef struct {
   bool face_smile, face_claws;
   bool wifi_low_latency;
   bool path_retry;
+  bool disable_space_boost;
   bool bot_smart;      // NTL "Smart bot": grow first, then circle. Off: circle at once.
   int bot_length;      // NTL "bot length": the length at which growing turns into circling
   int swarm_count, swarm_mode, swarm_direction;

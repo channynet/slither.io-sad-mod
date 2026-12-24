@@ -12,9 +12,11 @@ static snake me={.id=7};
 static ImGuiIO io;
 static bool captured,chat_typing,focused=true,held;
 static bool g_held,target_captured;
+static int boost_key;
 static int steering,boost,stop_boost,last_angle;
 static double mouse_x=500,mouse_y=500;
-double glfwGetTime(void) { return 1; }
+static double now_ms=1000;
+double glfwGetTime(void) { return now_ms/1000; }
 double game_time(void) { return glfwGetTime(); }
 /* This input test uses a live game without recording or replay UI. */
 bool replay_bar_captured(void) { return false; }
@@ -30,6 +32,7 @@ bool ntl_is_teammate(tenv* env,int sid) { (void)env; (void)sid; return false; }
 bool twindow_key_down(twindow* w,int k) {
   (void)w;
   if(k==GLFW_KEY_G) return g_held;
+  if(boost_key && k==boost_key) return true;
   return held && (k==GLFW_KEY_SPACE || k==GLFW_KEY_UP || k==GLFW_KEY_LEFT_SHIFT || k==GLFW_KEY_RIGHT_SHIFT);
 }
 bool twindow_button_down(twindow* w,int k) { (void)w;(void)k;return held; }
@@ -67,6 +70,17 @@ int main(void) {
   }
   io.WantTextInput=false;captured=false;focused=true;held=false;
   reset_packet(); input_network(&env);assert(steering==1);
+  // Moving along the same ray sends nothing. A turn a millisecond
+  // later still has the slot that opened 33 ms after the last packet.
+  now_ms=1033; mouse_x=mouse_y=600; input_network(&env);
+  assert(steering==1);
+  now_ms=1034; mouse_x=0; input_network(&env);
+  assert(steering==2 && last_angle==63);
+  now_ms=1066; mouse_x=-500; mouse_y=0; input_network(&env);
+  assert(steering==2);
+  now_ms=1067; input_network(&env);
+  assert(steering==3 && last_angle==126);
+  now_ms=1000;
   // Real outbound manual steering continues in chat, including when hovering
   // over its input area. Space/Shift/left click must not accelerate.
   chat_typing=true;io.WantTextInput=true;captured=true;held=true;
@@ -109,6 +123,22 @@ int main(void) {
   // Off: out of the map stays out of the map.
   native_prefs.safe_wall=false; me.xx=3400+3300; me.yy=3400; usr.gdata.data.view_xx=me.xx; usr.gdata.data.view_yy=me.yy;
   reset_packet(); input_network(&env); assert(steering==1 && last_angle==19 && !safe_wall_steering);
+  // Space alone starts a boost. Locking it releases the boost even if Space stays down.
+  held=false; boost_key=GLFW_KEY_SPACE;
+  usr.gdata.data.md=false; usr.gdata.data.last_accel_mtm=0;
+  reset_packet(); input_network(&env); assert(boost==1);
+  native_prefs.disable_space_boost=true;
+  usr.gdata.data.last_accel_mtm=0;
+  reset_packet(); input_network(&env); assert(stop_boost==1 && !usr.gdata.data.wmd);
+  usr.gdata.data.last_accel_mtm=0;
+  reset_packet(); input_network(&env); assert(!boost && !usr.gdata.data.wmd);
+  held=true; assert(input_boost_held(&window));  // Left click still overrides locked Space.
+  held=false;
+  const int keys[]={GLFW_KEY_UP,GLFW_KEY_LEFT_SHIFT,GLFW_KEY_RIGHT_SHIFT};
+  for(int i=0;i<3;i++) {
+    boost_key=keys[i]; assert(input_boost_held(&window));
+  }
+  boost_key=0; native_prefs.disable_space_boost=false;
   // G has no built-in action and must not boost our own snake.
   usr.gdata.curr_screen=PLAYING;usr.usrs.hotkeys[HOTKEY_BOT].active=false;
   g_held=true;held=false;usr.gdata.data.md=false;usr.gdata.data.last_accel_mtm=0;

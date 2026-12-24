@@ -5,6 +5,7 @@
 
 void input(tenv* env);
 void input_network(tenv* env);
+bool input_boost_held(twindow* window);
 
 // Safewall is steering along the wall now (and the angle it steers to).
 extern bool safe_wall_steering;

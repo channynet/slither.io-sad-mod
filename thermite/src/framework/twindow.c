@@ -45,6 +45,8 @@ static void mac_set_fullscreen(GLFWwindow* handle, bool want) {
 #endif
 
 void twindow_request_refresh(twindow* twindow) {
+  // A presentation policy change requires a new swapchain even at the same size.
+  twindow->env->ctx->swapchain_ok = false;
   twindow->_refresh = true;
 }
 
@@ -246,6 +248,15 @@ static void twindow_refresh(twindow* window) {
   if (window->_refresh || !window->env->ctx->swapchain_ok) {
     glfwGetFramebufferSize(window->handle, &window->size[0], &window->size[1]);
     if (window->size[0] <= 0 || window->size[1] <= 0) return;
+#ifdef _WIN32
+    // A minimize/restore or a batch of WM_SIZE messages may end at the
+    // original extent. OUT_OF_DATE and explicit refreshes still rebuild.
+    tcontext* ctx = window->env->ctx;
+    if (ctx->swapchain_ok && ctx->size[0] == window->size[0] && ctx->size[1] == window->size[1]) {
+      window->_refresh = false;
+      return;
+    }
+#endif
     tcontext_resize(window->env->ctx, window->env->wnd->size, window->env->config.vsync);
     window->_refresh = false;
     window->_resize_func(window->env);
